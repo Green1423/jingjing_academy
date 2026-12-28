@@ -1174,6 +1174,11 @@ export const NoteEditorView: React.FC = () => {
         <ToolButton title="插入图表" disabled={mainlineLocked} onClick={() => setChartBuilderOpen(true)}>
           <ChartColumnBig className="w-3.5 h-3.5" />
         </ToolButton>
+        {!mainlineLocked && <DiagramEdits key={activeNote.id} compact markdown={draft} onChange={(next, from) => {
+          pushUndoSnapshot(draft, from, from);
+          setMarkdown(next);
+          restoreSelection(() => textareaRef.current?.setSelectionRange(from, from));
+        }} />}
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
         <ToolButton
           primary copy
@@ -1210,11 +1215,6 @@ export const NoteEditorView: React.FC = () => {
 
       {!mainlineLocked && tableNote === activeNote.id && <TableBuilder onClose={() => setTableNote(undefined)}
         onSave={data => { insertDiagram(tableMarkdown(data)); setTableNote(undefined); }} />}
-      {!mainlineLocked && <DiagramEdits key={activeNote.id} markdown={draft} onChange={(next, from) => {
-        pushUndoSnapshot(draft, from, from);
-        setMarkdown(next);
-        restoreSelection(() => textareaRef.current?.setSelectionRange(from, from));
-      }} />}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {!isCompact && outlinePanel.mounted && (
           <aside {...outlinePanel.props} data-panel="left" aria-label="笔记大纲" className="w-44 shrink-0 border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] overflow-y-auto p-2">

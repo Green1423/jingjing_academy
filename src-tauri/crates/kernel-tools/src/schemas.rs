@@ -67,18 +67,22 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
         vec![
             ToolSchema {
                 name: "lab_upsert".into(),
-                description: "交互网页、可点击的分步演示、模拟器或仿真用交互实验室（Lab），例如点击行变换后立即更新增广矩阵。直接制作可操作的页面，不用自由画布、教学文件或 Step。省略 labId 新建，指定则全量覆盖，默认打开。保存后用返回的 labId 调用 lab_run_tests，自检失败用 lab_patch 修正后复测。".into(),
+                description: concat!(
+                    "交互网页、可点击演示和仿真用交互实验室（Lab），不用教学舞台或 Step。新建时确定一个核心操作及可见结果就立即调用，避免长时间推演整套代码。首版能运行、有真实交互和断言，如点击行变换就更新增广矩阵。",
+                    "省略 labId 新建并默认打开。拿到返回的 labId 后，同一回合用 lab_patch 分段补齐功能，每段保持可运行，用 lab_run_tests 验证。修改已有实验先 lab_read。指定已有 labId 会全量覆盖，省略的 style 和 tests 会清空。"
+                ).into(),
                 parameters: json!({"type":"object","additionalProperties":false,"required":["title","script"],"properties":{
                     "labId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"title":{"type":"string"},"description":{"type":"string"},
                     "script":{"type":"string","description":concat!(
                         "≤128 KiB。普通 JS，定义 async function mount(root,ctx){...}，挂载 DOM，可返回清理函数。禁联网、外部库、浏览器存储和宿主接口。例：",
-                        "async function mount(root,ctx){const {ui}=ctx;let i=0;const n=ui.readout('0');root.append(ui.card(n,ui.button('下一步',()=>n.textContent=String(++i))))} ",
+                        "async function mount(root,ctx){const {ui}=ctx;const n=ui.readout('');const show=v=>n.value='边长 '+v+' cm，面积 '+v*v+' cm²';const s=ui.slider('边长（cm）',{min:1,max:8,value:2},show);const reset=ui.button('复位',()=>{s.querySelector('input').value=2;show(2)},'tonal');root.append(ui.card(n,s,reset));show(2);/*controls*/} ",
+                        "UI 优先用 ctx.ui。首屏放观察对象、带标签的控件和实时读数（含单位），提供复位。窄屏单列换行，无整页横向滚动。图形辅以文字，不只靠颜色。不重复宿主标题、返回或运行栏。",
                         "ctx.ui 提供 col/row/card(...children)、text/readout(text)、button(label,onClick,variant='filled'|'tonal'|'outlined')、slider(label,{min,max,step,value},onNumber)、toggle(label,checked,onBool)、select(label,字符串数组,value,onValue)。后三种返回 label，内部为 input 或 select。",
                         "ctx.canvas((g,w,h,dpr)=>{},height=240) 返回自适应 canvas，canvas.redraw() 重绘。ctx.pointer(el,({type,x,y,event})=>{})。ctx.theme.isDark、ctx.theme.vars、ctx.theme.onChange(fn)、ctx.raf(fn)、ctx.setTimeout、ctx.setInterval、ctx.onCleanup(fn)。ctx.storage 是本次运行的内存 Map。"
                     )},
-                    "style":{"type":"string","description":"CSS ≤64 KiB"},
+                    "style":{"type":"string","description":"CSS ≤64 KiB。沿用内置间距和焦点环，触控高度至少 44px，明暗主题用 var(--md-sys-color-*) 语义色。计划后补样式时先写 /*layout*/ 供精确替换。"},
                     "tests":{"type":"string","description":concat!(
-                        "≤64 KiB。在干净页面中操作实际控件并断言变化。对应上例：async function test(root,ctx,t){t.click('button');t.textIncludes('output','1')} ",
+                        "≤64 KiB。在干净页面中操作实际控件并断言变化。对应上例：async function test(root,ctx,t){t.setInput('input',3);t.textIncludes('output','面积 9 cm²');t.click('button');t.textIncludes('output','面积 4 cm²');/*checks*/} ",
                         "还可用 t.ok(value,msg)、t.eq(a,b,msg)、t.approx(a,b,eps,msg)、t.exists(selector)、t.setInput(selector,value)、await t.waitFrames(n)、await t.waitMs(ms)。"
                     )},
                     "open":{"type":"boolean"}
@@ -86,7 +90,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "lab_patch".into(),
-                description: "精确替换一处非空 oldText，命中多处须指定 replaceAll 或补充上下文。仅刷新正在预览的同一实验。".into(),
+                description: "沿用同一 labId 分段提交，每次只改一个文件中的一项功能、样式或测试，等上次保存成功再继续。oldText 须为非空原文，优先唯一片段或预留注释（如 /*controls*/），newText 写完整片段并可保留注释供下次追加。未命中用 lab_read 核对，命中多处补上下文，确需全部替换才用 replaceAll。仅刷新正在预览的同一实验。".into(),
                 parameters: json!({"type":"object","additionalProperties":false,"required":["labId","file","oldText","newText"],"properties":{
                     "labId":{"type":"string"},"file":{"type":"string","enum":["script","style","tests"]},
                     "oldText":{"type":"string","minLength":1},"newText":{"type":"string"},"replaceAll":{"type":"boolean"}
@@ -101,7 +105,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "lab_run_tests".into(),
-                description: "在独立干净沙箱执行本实验测试，返回断言、运行错误、日志、布局与画布自检。无 tests 时仅自检。".into(),
+                description: "首版保存后和功能补齐后，用同一 labId 在独立干净沙箱验证。检查断言、运行错误、日志、布局与画布自检，失败用 lab_patch 修正后复测。无 tests 时仅自检，不能据此声称交互通过。".into(),
                 parameters: json!({"type":"object","additionalProperties":false,"required":["labId"],"properties":{"labId":{"type":"string"}}}),
             },
             ToolSchema {
@@ -145,7 +149,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "open_teaching_stage".into(),
-                description: "交互网页、可操作演示或仿真请直接用 lab_upsert。仅讲解文件需要按需拉起或切换活动板块（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面、3D 空间和复平面的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。互动试题仍用专用出题工具并走 exam_create_paper，不要从本工具拉起。切勿在一次新内容里同时生成多种讲解板块。".into(),
+                description: "严禁在聊天对话框正文直接讲解知识点。交互网页、可操作演示或仿真请直接用 lab_upsert；其余系统讲解、概念推导与例题演示必须调用本工具拉起或切换活动板块（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面、3D 空间和复平面的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。互动试题仍用专用出题工具并走 exam_create_paper，不要从本工具拉起。切勿在一次新内容里同时生成多种讲解板块。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -382,7 +386,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "markdown_note_upsert".into(),
-                description: "创建或更新当前会话的 Markdown 笔记（GFM、$...$、$$...$$），默认整体替换或 mode=\"append\" 追加；写入后即时刷新。图表围栏格式见 markdown 参数说明。".into(),
+                description: "创建或更新当前会话的 Markdown 笔记（GFM、$...$、$$...$$），默认整体替换或 mode=\"append\" 追加；写入后即时刷新。仅用于沉淀讲义与笔记，严禁写完笔记后在聊天正文替代讲解舞台直接授课。图表围栏格式见 markdown 参数说明。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

@@ -648,7 +648,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           }
           if (turnFailed && ev.type !== 'turn-finished') return;
           if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' ||
-              ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
+              ev.type === 'tool-preparing' || ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
           if (ev.type !== 'reasoning-delta' && ev.type !== 'text-delta') {
             deltas.flush();
           }
@@ -669,6 +669,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             finalizeThinkingIfNeeded();
             deltas.push('text', ev.delta);
             break;
+          case 'tool-preparing':
           case 'tool-started': {
             finalizeThinkingIfNeeded();
             set(state => ({

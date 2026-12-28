@@ -1,7 +1,7 @@
 pub(crate) mod chat;
 mod resume;
 use resume::PrefetchSource;
-use crate::{max_tokens_for_effort, AcademyRuntime, RuntimeEvent, TelemetryStats};
+use crate::{reasoning_resume::ThinkingCheckpoint, AcademyRuntime, RuntimeEvent, TelemetryStats};
 use chrono::Utc;
 use futures_util::{FutureExt, StreamExt};
 use crate::sessions::{strip_retry_continuation_reminders, SessionConversationState};
@@ -22,7 +22,7 @@ fn sanitize_prefetch_reason(raw: &str) -> String {
     match raw {
         "invalidated" | "config-changed" | "revision-changed" | "view-changed" | "session-cleared"
         | "switch-notebook" | "delete-notebook" | "cancelled" | "superseded" | "reset"
-        | "handover" | "loop-breaker" | "no-step-committed" | "unexpected-step-count"
+        | "handover" | "loop-breaker" | "no-step-committed" | "unexpected-step-count" | "thinking-limit"
         | "worker-panicked" | "epoch-changed" | "history-changed" | "stale-view" | "save-failed" => raw.into(),
         _ => match raw.split_once(':') {
             Some(("stream-init" | "stream-error", "Auth" | "Quota" | "RateLimit"
@@ -326,14 +326,27 @@ impl PrefetchChatProjection {
                     Some(Text { text }) => text.push_str(delta),
                     _ => entries.push(Text { text: delta.clone() }),
                 },
-                RuntimeEvent::ToolStarted { id, name } => entries.push(Tool {
+                RuntimeEvent::ToolStarted { id, name, arguments } => entries.push(Tool {
                     tool_call_id: id.clone(), tool_name: name.clone(), text: String::new(),
-                    is_error: None, pending: Some(true),
+                    arguments: Some(arguments.clone()), is_error: None, pending: Some(true),
                 }),
-                RuntimeEvent::ToolFinished { outcome } => entries.push(Tool {
-                    tool_call_id: outcome.tool_call_id.clone(), tool_name: outcome.tool_name.clone(),
-                    text: outcome.content.clone(), is_error: Some(outcome.is_error), pending: Some(false),
-                }),
+                RuntimeEvent::ToolFinished { outcome } => {
+                    if let Some(Tool { text, is_error, pending, .. }) = entries.iter_mut().rev()
+                        .find(|entry| matches!(entry, Tool { tool_call_id, pending: Some(true), .. }
+                            if tool_call_id == &outcome.tool_call_id))
+                    {
+                        text.clone_from(&outcome.content);
+                        *is_error = Some(outcome.is_error);
+                        *pending = Some(false);
+                    } else {
+                        // The start (and its arguments) was already sent before this cursor.
+                        entries.push(Tool {
+                            tool_call_id: outcome.tool_call_id.clone(), tool_name: outcome.tool_name.clone(),
+                            arguments: None, text: outcome.content.clone(),
+                            is_error: Some(outcome.is_error), pending: Some(false),
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -341,7 +354,7 @@ impl PrefetchChatProjection {
             pair_id: None, replace: false, save_failed: false }
     }
 
-    fn completed(buf: &PrefetchBuffer, cursor: usize) -> Self {
+    pub(crate) fn completed(buf: &PrefetchBuffer, cursor: usize) -> Self {
         let mut chat = Self::from_events(&buf.recorded_events, cursor, true);
         chat.thinking_duration_sec = buf.thinking_duration_sec;
         chat.save_failed = buf.chat_save_failed;
@@ -753,6 +766,7 @@ impl AcademyRuntime {
                     cancel: Some(cancel.clone()),
                 };
 
+                let shadow_ctx = Arc::new(shadow_ctx);
                 let shadow_history = &mut conversation.history;
                 shadow_history.extend(reminders);
                 let generated_start = shadow_history.len();
@@ -775,6 +789,8 @@ impl AcademyRuntime {
                 // here so the shadow turn actually reaches a committed Step rather than
                 // storing a partial first assistant response with no StepSnapshot.
                 // No artificial timeout and full user reasoning_effort are preserved.
+                let mut checkpoint = ThinkingCheckpoint::default();
+                let tools = runtime.tools.schemas_for_role(mode, ToolRole::Prefetch);
                 let mut prefetch_loop_breaker = ToolLoopBreaker::default();
                 loop {
                     if cancel.is_cancelled() {
@@ -782,17 +798,10 @@ impl AcademyRuntime {
                             reason: "cancelled".into(),
                         });
                     }
-                    let req = GenerateRequest {
-                        provider: cfg.provider.clone(),
-                        model: cfg.model.clone(),
-                        messages: shadow_history.clone(),
-                        tools: runtime.tools.schemas_for_role(mode, ToolRole::Prefetch),
-                        max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
-                        reasoning_effort: cfg.reasoning_effort,
-                        session_id: Some(turn_key.clone()),
-                    };
+                    let reasoning_start = assistant_reasoning.len();
+                    let req = checkpoint.build_request(cfg, shadow_history, &tools, &turn_key);
                     let started = Instant::now();
-                    let mut announced_thinking = false;
+                    let mut announced_thinking = checkpoint.continuing();
                     let mut stream = match runtime.request_provider_stream(req, cancel.clone()).await {
                         Ok(s) => s,
                         Err(err) => {
@@ -867,7 +876,19 @@ impl AcademyRuntime {
                     }
                     let last_usage = tel.finish_model_step(&blk.usage, started.elapsed().as_secs_f64(), cfg);
                     round_stats.push((tel.clone(), last_usage));
-                    let assistant_msg = blk.into_message();
+                    if blk.thinking_cut_short() {
+                        if checkpoint.extend_once(&runtime.llm, cfg, shadow_history, &tools, &blk.usage,
+                            &assistant_reasoning[reasoning_start..]).await
+                        {
+                            continue;
+                        }
+                        return Err(PrefetchTerminal::Failed { reason: "thinking-limit".into() });
+                    }
+                    if checkpoint.continuing() && !blk.has_answer_or_tool() {
+                        return Err(PrefetchTerminal::Failed { reason: "thinking-limit".into() });
+                    }
+                    let mut assistant_msg = blk.into_message();
+                    checkpoint.complete(&mut assistant_msg);
                     let mut tool_calls: Vec<(String, String, String)> = assistant_msg
                         .content
                         .iter()
@@ -905,30 +926,23 @@ impl AcademyRuntime {
                     let mut round_had_effect = false;
                     let mut round_all_errors = true;
                     let mut conclude_now = false;
-                    for (tc_id, tc_name, tc_args) in tool_calls {
+                    let mut batch = crate::tool_batch::ToolBatch::new(
+                        tool_calls, &runtime.tools, &shadow_ctx, ToolRole::Prefetch,
+                        crate::tool_batch::Events::Prefetch(&live),
+                    ).await;
+                    while let Some(((tc_id, tc_name, tc_args), read)) = batch.next(mode, &cancel).await {
                         if cancel.is_cancelled() {
                             return Err(PrefetchTerminal::Discarded {
                                 reason: "cancelled".into(),
                             });
                         }
-                        live.lock()
-                            .await
-                            .push_event(RuntimeEvent::ToolStarted {
-                                id: tc_id.clone(),
-                                name: tc_name.clone(),
-                            })
-                            .await;
-                        let outcome = runtime
-                            .tools
-                            .execute_one_allowed_for_role(
-                                &tc_id,
-                                &tc_name,
-                                &tc_args,
-                                &shadow_ctx,
-                                mode,
-                                ToolRole::Prefetch,
-                            )
-                            .await;
+                        let reported = read.is_some();
+                        let outcome = match read {
+                            Some(outcome) => outcome,
+                            None => runtime.tools.execute_one_allowed_for_role(
+                                &tc_id, &tc_name, &tc_args, &shadow_ctx, mode, ToolRole::Prefetch,
+                            ).await,
+                        };
                         if !outcome.is_error {
                             round_all_errors = false;
                             if outcome.ui_effect.is_some() || outcome.concludes_turn {
@@ -980,10 +994,9 @@ impl AcademyRuntime {
                             attachments: Vec::new(),
                             created_at: Utc::now(),
                         });
-                        live.lock()
-                            .await
-                            .push_event(RuntimeEvent::ToolFinished { outcome })
-                            .await;
+                        if !reported {
+                            live.lock().await.push_event(RuntimeEvent::ToolFinished { outcome }).await;
+                        }
                     }
                     if conclude_now {
                         break;
@@ -1074,8 +1087,9 @@ impl AcademyRuntime {
             // backpressured live sender. Successful jobs have no time limit.
             let mut cursor = 0;
             let mut outcome: Result<PrefetchBuffer, PrefetchTerminal> = {
-                let generate = std::panic::AssertUnwindSafe(generate).catch_unwind();
-                tokio::pin!(generate);
+                // Keep the generator (including its tool futures and stage snapshots)
+                // off the executor's stack while the save timer races the stream.
+                let mut generate = std::panic::AssertUnwindSafe(generate).catch_unwind().boxed();
                 loop {
                     let delay = if cursor == 0 { 150 } else { 1000 };
                     tokio::select! {
@@ -1262,8 +1276,13 @@ mod tests {
         exercise_mock_prefetch(MockCase::SaveFailure).await;
     }
 
+    #[tokio::test]
+    async fn length_stop_in_joined_step_keeps_staged_narration_and_commits_once() {
+        exercise_mock_prefetch(MockCase::ThinkingLimit).await;
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
-    enum MockCase { NoCommit, Join, Stop, Config, Clear, Upload, Replay, SaveFailure, Leave, ReturnReady, ReturnChanged, ReturnEarly, SwitchBook }
+    enum MockCase { NoCommit, Join, ThinkingLimit, Stop, Config, Clear, Upload, Replay, SaveFailure, Leave, ReturnReady, ReturnChanged, ReturnEarly, SwitchBook }
 
     #[tokio::test]
     async fn prefill_saves_without_a_webview_and_survives_navigation() {
@@ -1355,6 +1374,14 @@ mod tests {
                         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
                     )
                     .await;
+                if case == MockCase::ThinkingLimit && round == 1 {
+                    let data = serde_json::json!({
+                        "choices":[{"index":0,"delta":{"reasoning_content":"保留已写讲稿"},"finish_reason":"length"}],
+                        "usage":{"prompt_tokens":123,"completion_tokens":321}
+                    });
+                    socket.write_all(format!("data: {data}\n\ndata: [DONE]\n\n").as_bytes()).await.unwrap();
+                    continue;
+                }
                 let _ = socket
                     .write_all(
                         b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\xe5\x85\x88\xe7\x9c\x8b\xe5\xae\x9a\xe4\xb9\x89\xe3\x80\x82\"}}]}\n\n",
@@ -1647,7 +1674,10 @@ mod tests {
                 let json = serde_json::to_string(&rest).unwrap();
                 assert!(json.contains("commit_step"));
                 assert_eq!(json.matches("先看定义。").count(), 1);
-                for key in ["uiEffect", "document", "history", "arguments", "sessionId", "prompt"] {
+                assert!(rest.entries.iter().any(|entry| matches!(entry,
+                    MessageTimelineEntry::Tool { tool_name, arguments: Some(args), pending: Some(false), .. }
+                    if tool_name == "commit_step" && args.contains("代入示例"))));
+                for key in ["uiEffect", "document", "history", "sessionId", "prompt"] {
                     assert!(!json.contains(&format!("\"{key}\"")), "{json}");
                 }
                 assert!(runtime.read_prefetch_chat(job, &doc.id, "lesson", doc.revision + 1, 2, 0).await.is_none());
@@ -1738,9 +1768,14 @@ mod tests {
             assert!(rx.try_recv().is_err());
             assert!(matches!(wait.await.unwrap().unwrap().state.as_str(), "ready" | "consumed"));
             assert_eq!(runtime.wait_prefetch_change(job, "ready").await.unwrap().state, "consumed");
-            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            let expected = if case == MockCase::ThinkingLimit { 3 } else { 2 };
+            assert_eq!(calls.load(Ordering::SeqCst), expected);
             let mut tail = Vec::new();
             while let Ok(ev) = stream.try_recv() { tail.push(ev); }
+            if case == MockCase::ThinkingLimit {
+                assert_eq!(tail.iter().filter(|e| matches!(e, RuntimeEvent::ReasoningDelta { delta }
+                    if delta == "保留已写讲稿")).count(), 1);
+            }
             assert_eq!(tail.iter().filter(|e| matches!(e, RuntimeEvent::TextDelta { .. })).count(), 1);
             assert_eq!(tail.iter().filter(|e| matches!(e, RuntimeEvent::UiEffect {
                 effect: crate::StudyUiEffect::StepCommitted { .. } })).count(), 1);
@@ -1752,11 +1787,12 @@ mod tests {
             assert_eq!(saved.steps[0].focus.tts_bubble.as_deref(), Some("缓存的读稿"));
             assert_eq!(saved.sessions[0].messages.iter().filter(|m| m.id == "a-joined").count(), 1);
             let tel = runtime.get_session_telemetry(&doc.id, "lesson").await;
-            assert_eq!((tel.turn_count, tel.step_count, tel.total_tokens), (1, 2, 135));
-            assert_eq!(std::fs::read_to_string(&runtime.telemetry_log_path).unwrap().lines().count(), 2);
+            assert_eq!((tel.turn_count, tel.step_count, tel.total_tokens), (1, expected as u32, 135));
+            assert_eq!(std::fs::read_to_string(&runtime.telemetry_log_path).unwrap().lines().count(), expected);
             assert_eq!(std::fs::read_to_string(&runtime.session_log_path).unwrap().lines().count(), 3);
             runtime.session_states.write().await.clear();
             let saved_state = runtime.load_cached_or_stored_session_state(&turn_key).await.unwrap();
+            assert!(!serde_json::to_string(&saved_state.history).unwrap().contains("保留已写讲稿"));
             assert!(matches!(saved_state.history[0].role, MessageRole::System));
             assert_eq!(saved_state.history.iter().filter(|m| matches!(m.role, MessageRole::Tool)).count(), 2);
             assert!(runtime.turn_cancels.read().await.is_empty());

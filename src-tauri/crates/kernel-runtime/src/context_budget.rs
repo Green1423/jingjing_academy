@@ -52,6 +52,17 @@ pub(crate) fn usable_prompt_tokens(cfg: &RuntimeConfig) -> u64 {
         .max(1)
 }
 
+/// The prompt reserve is a compaction threshold, not a model limit. Only use a
+/// larger continuation budget when the model explicitly advertises room for it.
+pub(crate) fn request_output_tokens(cfg: &RuntimeConfig, continuing: bool) -> u32 {
+    let base = crate::max_tokens_for_effort(cfg.reasoning_effort);
+    let target = match cfg.max_output_tokens.filter(|&n| n > 0) {
+        Some(limit) => limit.min(u64::from(if continuing { base * 2 } else { base })),
+        None => u64::from(base),
+    };
+    target.min(effective_context_window(cfg).saturating_sub(1)).max(1) as u32
+}
+
 fn percent_of(value: u64, percent: u64) -> u64 {
     ((value as u128 * percent as u128) / 100).min(u64::MAX as u128) as u64
 }
@@ -164,6 +175,19 @@ mod tests {
         cfg.context_window = window;
         cfg.max_output_tokens = max_output;
         cfg
+    }
+
+    #[test]
+    fn output_ceiling_respects_advertised_limits_and_only_grows_with_known_headroom() {
+        let mut cfg = cfg_with(200_000, Some(16_384));
+        assert_eq!(request_output_tokens(&cfg, false), 16_384);
+        assert_eq!(request_output_tokens(&cfg, true), 16_384);
+        cfg.reasoning_effort = kernel_llm::types::ReasoningEffort::High;
+        cfg.max_output_tokens = Some(48_000);
+        assert_eq!(request_output_tokens(&cfg, false), 32_768);
+        assert_eq!(request_output_tokens(&cfg, true), 48_000);
+        cfg.max_output_tokens = None;
+        assert_eq!(request_output_tokens(&cfg, true), 32_768);
     }
 
     #[test]

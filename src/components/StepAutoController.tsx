@@ -132,7 +132,11 @@ export const StepAutoController: React.FC = () => {
   const schedulePrefetchRetry = (key: string, reason?: string) => {
     if (prefetchFiredKeyRef.current === key) prefetchFiredKeyRef.current = '';
     if (prefetchKeyRef.current === key) prefetchKeyRef.current = '';
-    const attempts = (prefetchRetryCountsRef.current.get(key) ?? 0) + 1;
+    // The runtime has already tried to continue the unfinished reasoning.
+    // Starting a fresh job here would lose that progress and repeat the cost.
+    const attempts = reason === 'thinking-limit'
+      ? MAX_PREFETCH_RETRIES + 1
+      : (prefetchRetryCountsRef.current.get(key) ?? 0) + 1;
     prefetchRetryCountsRef.current.set(key, attempts);
     if (attempts <= MAX_PREFETCH_RETRIES) {
       if (prefetchRetryTimerRef.current !== null) {
@@ -149,7 +153,7 @@ export const StepAutoController: React.FC = () => {
     }
     if (!prefetchExhaustedToastedRef.current.has(key)) {
       prefetchExhaustedToastedRef.current.add(key);
-      const detail = reason ? `（${reason}）` : '';
+      const detail = reason === 'thinking-limit' ? '（思考达到输出上限）' : reason ? `（${reason}）` : '';
       useAcademyStore.getState().showToast(`后台预取下一步失败${detail}，不影响继续阅读；点击下一步时将直接生成`);
     }
   };

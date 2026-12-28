@@ -443,6 +443,8 @@ pub enum MessageTimelineEntry {
         tool_call_id: String,
         #[serde(rename = "toolName")]
         tool_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arguments: Option<String>,
         text: String,
         #[serde(default, rename = "isError", skip_serializing_if = "Option::is_none")]
         is_error: Option<bool>,

@@ -404,13 +404,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         (ev: RuntimeEvent) => {
           if (attempt.failed || stopped) return;
           if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' ||
-              ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
+              ev.type === 'tool-preparing' || ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
           if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
             deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
             return;
           }
           deltaBatcher.flush();
-          if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
+          if (ev.type === 'tool-preparing' || ev.type === 'tool-started' || ev.type === 'tool-finished') {
             appendToTarget(msgs => applyToolEvent(msgs, assistantId, ev, targetIsSystem ? 'sys-t-' : 'cm-t-'));
             if (ev.type === 'tool-finished' && isApprovalTimeoutOutcome(ev.outcome)) {
               const pending = get().pendingApproval;
@@ -732,13 +732,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         (ev: RuntimeEvent) => {
           if (attempt.failed || stopped) return;
           if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' ||
-              ev.type === 'tool-started' || ev.type === 'tool-finished') progress?.schedule();
+              ev.type === 'tool-preparing' || ev.type === 'tool-started' || ev.type === 'tool-finished') progress?.schedule();
           if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
             deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
             return;
           }
           deltaBatcher.flush();
-          if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
+          if (ev.type === 'tool-preparing' || ev.type === 'tool-started' || ev.type === 'tool-finished') {
             appendSys(msgs => applyToolEvent(msgs, assistantId, ev, 'sys-t-'));
             if (ev.type === 'tool-finished' && isApprovalTimeoutOutcome(ev.outcome)) {
               const pending = get().pendingApproval;

@@ -324,12 +324,15 @@ pub struct BlockAssembler {
 }
 
 impl BlockAssembler {
+    pub fn has_answer_or_tool(&self) -> bool {
+        !self.tools_by_idx.is_empty() || self.text_by_idx.values().any(|text| !text.trim().is_empty())
+    }
+
     /// A length-limited response can finish successfully at the transport layer
     /// without ever reaching the answer. Keep that turn recoverable.
     pub fn thinking_cut_short(&self) -> bool {
         matches!(self.finish_reason, Some(FinishReason::MaxTokens))
-            && self.tools_by_idx.is_empty()
-            && self.text_by_idx.values().all(|text| text.trim().is_empty())
+            && !self.has_answer_or_tool()
             && self.reasoning_by_idx.values().any(|(text, _)| !text.trim().is_empty())
     }
 
@@ -353,8 +356,10 @@ impl BlockAssembler {
                     .push_str(signature);
             }
             StreamChunk::ToolCallStart { index, id, name } => {
-                self.tools_by_idx
-                    .insert(*index, (id.clone(), name.clone(), String::new()));
+                // A gateway can repeat the call header with each fragment.
+                if !self.tools_by_idx.get(index).is_some_and(|(prev, tool, _)| prev == id && tool == name) {
+                    self.tools_by_idx.insert(*index, (id.clone(), name.clone(), String::new()));
+                }
             }
             StreamChunk::ToolCallDelta {
                 index,

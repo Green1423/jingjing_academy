@@ -394,6 +394,7 @@ export type MessageTimelineEntry =
       kind: 'tool';
       toolCallId: string;
       toolName: string;
+      arguments?: string;
       text: string;
       isError?: boolean;
       pending?: boolean;
@@ -981,7 +982,7 @@ export type RuntimeEvent =
   | { type: 'thinking-started' }
   | { type: 'reasoning-delta'; delta: string }
   | { type: 'text-delta'; delta: string }
-  | { type: 'tool-started'; id: string; name: string }
+  | { type: 'tool-preparing' | 'tool-started'; id: string; name: string; arguments?: string }
   | { type: 'tool-finished'; outcome: { toolCallId: string; toolName: string; content: string; isError: boolean; lessonCompleted?: boolean } }
   | { type: 'ui-effect'; effect: StudyUiEffect }
   | { type: 'telemetry'; stats: TelemetryStats }

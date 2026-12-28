@@ -235,8 +235,10 @@ pub fn parse_openai_sse_data(data: &str) -> Result<Vec<StreamChunk>, LlmError> {
                 }
             }
             if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
-                for tc in tcs {
-                    let idx = 2 + tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                for (position, tc) in tcs.iter().enumerate() {
+                    // Some compatible endpoints send a complete array without
+                    // streaming indices. Don't collapse all its calls into slot 0.
+                    let idx = 2 + tc.get("index").and_then(|v| v.as_u64()).map_or(position, |n| n as usize);
                     if let (Some(id), Some(name)) = (
                         tc.get("id").and_then(|v| v.as_str()),
                         tc.pointer("/function/name").and_then(|v| v.as_str()),
@@ -513,6 +515,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(chunks.len(), 4);
+    }
+
+    #[test]
+    fn parallel_calls_keep_separate_arguments_with_missing_indices_and_repeated_headers() {
+        let mut blocks = BlockAssembler::default();
+        for data in [
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"stage_read_exam","arguments":"{\"paperId\":"}},{"id":"b","function":{"name":"stage_read_exam","arguments":"{\"paperId\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"b","function":{"name":"stage_read_exam","arguments":"\"B\"}"}},{"index":0,"function":{"arguments":"\"A\"}"}}]}}]}"#,
+        ] {
+            for chunk in parse_openai_sse_data(data).unwrap() {
+                blocks.push(&chunk);
+            }
+        }
+        let message = blocks.into_message();
+        assert_eq!(message.content.len(), 2);
+        for (block, (expected_id, paper)) in message.content.iter().zip([("a", "A"), ("b", "B")]) {
+            let ContentBlock::ToolCall { id, arguments, .. } = block else { panic!() };
+            assert_eq!(id, expected_id);
+            assert_eq!(arguments, &json!({"paperId":paper}).to_string());
+        }
     }
 
     #[test]

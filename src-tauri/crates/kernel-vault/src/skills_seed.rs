@@ -7,13 +7,13 @@ impl VaultStore {
         let skills: [(&str, &str, &str); 10] = [
             (
                 "teach-general-chat",
-                "通用对话：直接回答；需要时才开启一个讲解舞台。",
-                "当前【通用对话】。交互网页、可点击演示或仿真直接用交互实验室 `lab_upsert`，不打开舞台。讲解文件才用 `open_teaching_stage`，笔记用 `markdown_note_upsert`。",
+                "通用对话：严禁对话框正文讲解，必须进舞台、交互实验室或委派支线。",
+                "【通用对话】严禁在聊天对话框正文讲解知识点，也不要写完笔记后在聊天里开讲。单项讲解先 `open_teaching_stage`；多节任务用 `delegate_teaching_task`。交互网页/仿真用 `lab_upsert`（不开舞台，先交首版再分段补齐）；笔记用 `markdown_note_upsert`。聊天只做简短确认与引导。",
             ),
             (
                 "teach-canvas-step",
                 "自由画布：每步1~6张短卡，按卡逐段讲解，最后只提交一次。",
-                "当前【自由画布】。每步用 `canvas_upsert_card` 写 1~6 张聚焦短卡并接入知识网络：空白画布先建首卡；此后每张新建卡都传 `connectFrom=已有源卡id`（可配 `linkLabel`），系统自动建边；补边用 `canvas_connect(source,target,label)`。不要留孤立卡，分支和最后一张也要连。按顺序逐张 `stage_point_and_say(targetCardId=卡id,bubble=该卡120~260字)`，bubble 是 UI 展示的正式数学讲稿，公式/符号用标准 `$...$`/`$$...$$` 保留，不用口语转写或省略符号（TTS 单独转换）；最后只调用一次 `commit_step`。未连的新卡会被【知识卡连线护栏】拦截，先补边再提交；全部讲完传 `isFinal:true` 与 `nextSuggestions`。",
+                "当前【自由画布】。每步用 `canvas_upsert_card` 写 1~6 张短卡并入网：空画布先建首卡；此后新卡传 `connectFrom=已有源卡id`（可配 `linkLabel`）自动连边；补边用 `canvas_connect(source,target,label)`，分支和末卡也要连，勿留孤立卡。按序逐卡 `stage_point_and_say(targetCardId=卡id,bubble=120~260字)`，bubble 保留标准 `$...$`/`$$...$$` 正式讲稿，不做口语转写（TTS 单独转换）；最后只调用一次 `commit_step`。未连新卡会被护栏拦截，先补边再提交；完节传 `isFinal:true` 与 `nextSuggestions`。",
             ),
             (
                 "teach-mindmap-step",
@@ -53,7 +53,7 @@ impl VaultStore {
             (
                 "study-concierge",
                 "学习管家：维护进度与推荐，低频管理计划，按需续学或命题。",
-                "当前【学习管家】。回复简洁有条理：用 `notebook_update_overview` 维护 `topics` 与 `focusLessons`；`schedule_study_task` 仅在用户明确要求时新增或更新（`userRequested:true`），优先更新同主题任务。续学先用 `notebook_resume_session`，确无合适会话才 `notebook_create_session`；出题直接 `exam_create_paper`，不要建 exam 讲解舞台。交互网页或仿真在任务说明中写明用交互实验室。只写目标、范围、成果和资料，不替讲师预设开场、先讲什么、例子或讲解顺序。",
+                "当前【学习管家】。回复简洁：用 `notebook_update_overview` 维护 `topics` 与 `focusLessons`；`schedule_study_task` 仅在用户明确要求时调用（`userRequested:true`），优先更新同主题任务。续学先 `notebook_resume_session`，无合适会话才 `notebook_create_session`；出题直接 `exam_create_paper`。交互演示注明用交互实验室。只交代目标、范围、交付与资料，不预设开场、顺序或例题。",
             ),
         ];
 
@@ -120,6 +120,7 @@ mod prompt_tests {
         assert!(total < 5400, "bundled mode skills total {total} bytes");
         let all = bodies.join("\n");
         for contract in [
+            "严禁在聊天对话框正文讲解知识点",
             "1~6",
             "只调用一次 `commit_step`",
             "`x`,`y`",

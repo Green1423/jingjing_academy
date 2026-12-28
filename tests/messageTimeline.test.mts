@@ -57,6 +57,33 @@ test('a reused tool id updates only the current attempt without adding a notice'
   assert.deepEqual(done[0].timeline.map(entry => entry.text), ['上次结果', '上次中断', '还在思考', '这次结果']);
 });
 
+test('parallel calls to the same tool keep their arguments, order and independent results', () => {
+  for (const prefix of ['t-', 'cm-t-', 'sys-t-'] as const) {
+    const row = assistant({ timeline: [] });
+    const name = 'stage_read_exam';
+    const send = (rows, ev) => applyToolEvent(rows, row.id, ev, prefix);
+    let rows = [row];
+    for (const id of ['a', 'b']) rows = send(rows, { type: 'tool-preparing', id, name });
+    for (const id of ['a', 'b']) rows = send(rows, {
+      type: 'tool-started', id, name, arguments: JSON.stringify({ paperId: id }),
+    });
+    const finish = id => ({ type: 'tool-finished', outcome: {
+      toolCallId: id, toolName: name, content: 'result-' + id, isError: id === 'b',
+    } });
+    const partial = send(rows, finish('b'));
+    assert.deepEqual(partial[0].timeline.map(t => t.pending), [true, false]);
+    const done = send(partial, finish('a'));
+    assert.deepEqual(done[0].timeline.map(t => [t.toolCallId, JSON.parse(t.arguments).paperId, t.text, t.isError]), [
+      ['a', 'a', 'result-a', false], ['b', 'b', 'result-b', true],
+    ]);
+    const cancelled = finalizeAssistantPendingTools(partial, row.id);
+    assert.equal(cancelled[0].timeline[0].arguments, '{"paperId":"a"}');
+    assert.equal(cancelled[0].timeline[1].text, 'result-b');
+    const another = send(done, { type: 'tool-started', id: 'a', name, arguments: '{}' });
+    assert.deepEqual(another[0].timeline.map(t => t.text), ['result-a', 'result-b', '']);
+  }
+});
+
 test('all three streams replace a replayed tool result in both message projections', () => {
   for (const prefix of ['t-', 'cm-t-', 'sys-t-']) {
     const row = assistant();

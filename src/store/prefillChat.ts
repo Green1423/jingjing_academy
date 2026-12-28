@@ -114,7 +114,7 @@ function appendEntries(row: ChatDrawerItem, entries: MessageTimelineEntry[]): Ch
       if (entry.kind === 'text') text += entry.text;
       else reasoning += entry.text;
     } else if (entry.kind === 'tool') {
-      timeline = entry.pending ? upsertTimelineToolStart(timeline, entry.toolCallId, entry.toolName)
+      timeline = entry.pending ? upsertTimelineToolStart(timeline, entry.toolCallId, entry.toolName, entry.arguments)
         : upsertTimelineToolFinish(timeline, { ...entry, content: entry.text, isError: !!entry.isError });
     }
   }

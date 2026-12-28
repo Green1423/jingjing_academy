@@ -76,25 +76,59 @@ function ChatReasoningBlock({ text, active, interrupted, durationSec }: {
   );
 }
 
-export const ChatToolRow = memo(function ChatToolRow({ toolName, text, isError, pending }: {
+// Mount only expanded payloads. Tool output can include source code, TeX or
+// untrusted HTML, none of which should enter the Markdown renderer.
+const ToolPayload = memo(function ToolPayload({ label, value }: { label: string; value: string }) {
+  let display = value;
+  if (/^\s*(?:\{|\[)/.test(value)) {
+    try {
+      const parsed = JSON.parse(value);
+      // Keep already formatted JSON and preserve exact large numbers/duplicate keys.
+      if (JSON.stringify(parsed) === value.trim()) display = JSON.stringify(parsed, null, 2);
+    } catch {
+      // Plain text and budget-truncated JSON remain readable verbatim.
+    }
+  }
+  return (
+    <div className="min-w-0">
+      <div className="mb-1 font-medium text-[var(--md-sys-color-on-surface-variant)]">{label}</div>
+      <pre tabIndex={0} aria-label={label}
+        className="m-0 max-h-[min(32dvh,18rem)] overflow-auto overscroll-contain select-text whitespace-pre-wrap wrap-anywhere rounded-lg bg-[var(--md-sys-color-surface)] px-2.5 py-2 font-mono text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface)]">{display}</pre>
+    </div>
+  );
+});
+
+export const ChatToolRow = memo(function ChatToolRow({ toolName, arguments: args, text, isError, pending }: {
   toolName: string;
+  arguments?: string;
   text: string;
   isError?: boolean;
   pending?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const status = pending ? (args == null ? '准备中' : '执行中') : isError ? '失败' : '已完成';
   return (
-    <div
-      className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
+    <div data-chat-tool={toolName}
+      className={`min-w-0 max-w-full overflow-hidden rounded-xl text-jj-11-5 border ${
         isError
           ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
           : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-      } ${pending ? 'jj-live-pulse' : ''}`}
+      }`}
     >
-      <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-      <span className="max-w-[55%] truncate font-mono text-jj-11 text-[var(--md-sys-color-primary)]" title={toolName}>{toolName}</span>
-      <span className="truncate flex-1">
-        <InlineMath text={pending && !text ? '执行中…' : text} />
-      </span>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+        className="w-full min-h-9 flex items-center gap-1.5 px-3 py-1.5 text-left hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:-outline-offset-2">
+        {open ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
+        <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+        <span className="min-w-0 flex-1 truncate font-mono text-jj-11 text-[var(--md-sys-color-primary)]" title={toolName}>{toolName}</span>
+        {pending && <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />}
+        <span className="shrink-0">{status}</span>
+      </button>
+      {open && (
+        <div className="space-y-2 border-t border-[var(--md-sys-color-outline-variant)] px-3 py-2.5">
+          <ToolPayload label="调用参数" value={args ?? (pending ? '正在接收参数…' : '未记录调用参数')} />
+          <ToolPayload label="返回值" value={pending ? '等待工具返回…' : text || '（空）'} />
+        </div>
+      )}
     </div>
   );
 });
@@ -128,7 +162,7 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
           durationSec={index === lastReasoning ? message.thinkingDurationSec : undefined} />
       );
     }
-    if (entry.kind === 'tool') return <ChatToolRow key={key} {...entry} />;
+    if (entry.kind === 'tool') return <ChatToolRow key={key + ':' + entry.toolCallId} {...entry} />;
     if (entry.kind === 'failure' || entry.kind === 'system') {
       // Earlier failures separate thinking attempts. Only the current error needs a notice.
       if (entry.kind === 'failure' && (!last || !message.isError)) return null;

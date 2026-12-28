@@ -10,6 +10,7 @@ mod prefetch;
 mod reasoning_resume;
 mod session_state_store;
 pub mod sessions;
+mod tool_batch;
 mod turn;
 mod turn_context;
 mod turn_prefetch;
@@ -100,9 +101,14 @@ pub enum RuntimeEvent {
     TextDelta {
         delta: String,
     },
+    ToolPreparing {
+        id: String,
+        name: String,
+    },
     ToolStarted {
         id: String,
         name: String,
+        arguments: String,
     },
     ToolFinished {
         outcome: ToolOutcome,

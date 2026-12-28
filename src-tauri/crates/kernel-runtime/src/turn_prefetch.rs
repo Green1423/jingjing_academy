@@ -128,6 +128,7 @@ impl AcademyRuntime {
                     if let Some(mut buf) = maybe_buf {
                         buf.refresh_revisions();
                         let consumed = buf.record_update("consumed");
+                        let timeline = PrefetchChatProjection::completed(&buf, 0).entries;
                         let mut resulting_document = buf.resulting_document;
                         let resulting_focus = buf.resulting_focus;
                         let mut conversation = buf.conversation;
@@ -194,7 +195,7 @@ impl AcademyRuntime {
                                     .map(|s| s.next_suggestions.clone())
                                     .filter(|v| !v.is_empty()),
                                 thinking_duration_sec: buf.thinking_duration_sec,
-                                timeline: Vec::new(),
+                                timeline,
                                 turn_recovery: None,
                                 attachments: Vec::new(),
                                 created_at: Utc::now(),
@@ -375,7 +376,11 @@ impl AcademyRuntime {
                     PrefetchTerminal::Failed { reason } => {
                         let _ = tx
                             .send(RuntimeEvent::Error {
-                                message: format!("下一步预取失败：{reason}"),
+                                message: if reason == "thinking-limit" {
+                                    "下一步思考达到输出上限，未能完成讲解。可点击重试继续。".into()
+                                } else {
+                                    format!("下一步预取失败：{reason}")
+                                },
                             })
                             .await;
                         let _ = tx

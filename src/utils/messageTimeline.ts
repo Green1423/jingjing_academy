@@ -64,18 +64,21 @@ export function upsertTimelineToolStart(
   timeline: MessageTimelineEntry[] | undefined,
   toolCallId: string,
   toolName: string,
+  args?: string,
 ): MessageTimelineEntry[] {
   const next = timeline ? [...timeline] : [];
   const index = currentToolIndex(next, toolCallId);
+  const previous = next[index];
   const entry: MessageTimelineEntry = {
     kind: 'tool',
     toolCallId,
     toolName,
+    arguments: args ?? (previous?.kind === 'tool' && previous.pending ? previous.arguments : undefined),
     text: '',
     pending: true,
   };
-  if (index >= 0) {
-    next[index] = { ...entry, text: '', pending: true };
+  if (previous?.kind === 'tool' && previous.pending) {
+    next[index] = entry;
   } else {
     next.push(entry);
   }
@@ -84,14 +87,16 @@ export function upsertTimelineToolStart(
 
 export function upsertTimelineToolFinish(
   timeline: MessageTimelineEntry[] | undefined,
-  outcome: { toolCallId: string; toolName: string; content: string; isError: boolean },
+  outcome: { toolCallId: string; toolName: string; content: string; isError: boolean; arguments?: string },
 ): MessageTimelineEntry[] {
   const next = timeline ? [...timeline] : [];
   const index = currentToolIndex(next, outcome.toolCallId);
+  const previous = next[index];
   const entry: MessageTimelineEntry = {
     kind: 'tool',
     toolCallId: outcome.toolCallId,
     toolName: outcome.toolName,
+    arguments: outcome.arguments ?? (previous?.kind === 'tool' ? previous.arguments : undefined),
     text: outcome.content,
     isError: outcome.isError,
     pending: false,
@@ -109,17 +114,17 @@ export function upsertTimelineToolFinish(
 export function applyToolEvent(
   messages: readonly SessionMessage[],
   assistantId: string,
-  event: Extract<RuntimeEvent, { type: 'tool-started' | 'tool-finished' }>,
+  event: Extract<RuntimeEvent, { type: 'tool-preparing' | 'tool-started' | 'tool-finished' }>,
   prefix: 't-' | 'cm-t-' | 'sys-t-',
 ): SessionMessage[] {
   const next = messages.map(message => {
     if (message.id !== assistantId || message.role !== 'assistant') return message;
-    const timeline = event.type === 'tool-started'
-      ? upsertTimelineToolStart(message.timeline, event.id, event.name)
-      : upsertTimelineToolFinish(message.timeline, event.outcome);
+    const timeline = event.type === 'tool-finished'
+      ? upsertTimelineToolFinish(message.timeline, event.outcome)
+      : upsertTimelineToolStart(message.timeline, event.id, event.name, event.arguments);
     return { ...message, timeline };
   });
-  if (event.type === 'tool-started') return next;
+  if (event.type !== 'tool-finished') return next;
   const { toolCallId, toolName, content, isError } = event.outcome;
   const id = prefix + toolCallId;
   const index = next.findIndex(row => row.role === 'tool' && row.id === id);

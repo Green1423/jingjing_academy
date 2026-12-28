@@ -200,13 +200,23 @@
             for tools_first in [false, true] {
                 for resume in [false, true] {
                     tokio::time::timeout(std::time::Duration::from_secs(15),
-                        run_retry_stream(concierge, tools_first, resume)).await.unwrap();
+                        run_retry_stream(concierge, tools_first, resume, false)).await.unwrap();
                 }
             }
         }
     }
 
-    async fn run_retry_stream(concierge: bool, tools_first: bool, resume: bool) {
+    #[tokio::test]
+    async fn length_stop_extends_the_current_attempt_once_and_keeps_tools_and_usage_in_order() {
+        for concierge in [false, true] {
+            for resume in [false, true] {
+                tokio::time::timeout(std::time::Duration::from_secs(15),
+                    run_retry_stream(concierge, true, resume, true)).await.unwrap();
+            }
+        }
+    }
+
+    async fn run_retry_stream(concierge: bool, tools_first: bool, resume: bool, extend: bool) {
         use serde_json::json;
         use tokio::io::{AsyncBufReadExt, BufReader};
         let dir = std::env::temp_dir().join(format!("jj_retry_wire_{}", Uuid::new_v4()));
@@ -214,7 +224,7 @@
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             let mut requests = Vec::new();
-            for round in 0..if tools_first { 2 } else { 1 } {
+            for index in 0..1 + usize::from(tools_first) + usize::from(extend) {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut reader = BufReader::new(&mut socket);
                 let mut size = 0;
@@ -229,17 +239,26 @@
                 let mut body = vec![0; size];
                 reader.read_exact(&mut body).await.unwrap();
                 let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(request["reasoning_effort"], "high");
+                assert_eq!(request["max_tokens"], if extend && index == 1 { 48_000 } else { 32_768 });
                 requests.push(request["messages"].as_array().unwrap().clone());
+                if extend && index == 0 {
+                    let data = json!({"choices":[{"index":0,"delta":{"reasoning_content":"推导一"},"finish_reason":"length"}],
+                        "usage":{"prompt_tokens":500,"completion_tokens":250}});
+                    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {data}\n\ndata: [DONE]\n\n").as_bytes()).await.unwrap();
+                    continue;
+                }
+                let round = index - usize::from(extend);
                 let chunks = if round == 1 {
                     vec![json!({"content":"后续"})]
                 } else if tools_first {
                     vec![
                         json!({"reasoning_content":"思考完成"}),
                         json!({"tool_calls":[
-                            {"index":0,"id":"first","function":{"name":"mock_read","arguments":"{"}},
-                            {"index":1,"id":"second","function":{"name":"mock_read","arguments":"{}"}}
+                            {"index":0,"id":"first","function":{"name":"stage_read_exam","arguments":"{\"paperId\":"}},
+                            {"index":1,"id":"second","function":{"name":"stage_read_exam","arguments":"{\"paperId\":\"B\"}"}}
                         ]}),
-                        json!({"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}),
+                        json!({"tool_calls":[{"index":0,"id":"first","function":{"name":"stage_read_exam","arguments":"\"A\"}"}}]}),
                     ]
                 } else {
                     vec![json!({"reasoning_content":"思考"}), json!({"reasoning_content":"完成"}),
@@ -293,6 +312,8 @@
             let mut config = runtime.config.write().await;
             config.provider = "custom-retry-wire".into();
             config.model = "mock".into();
+            config.reasoning_effort = ReasoningEffort::High;
+            config.max_output_tokens = Some(48_000);
         }
         let run = async |attempt: &str| {
             let retry = Some(TurnRetryRequest {
@@ -314,21 +335,48 @@
         assert!(matches!(stale.try_recv(), Ok(RuntimeEvent::TurnFinished { .. })));
         let mut receiver = run("new").await;
         let mut events = Vec::new();
+        let mut starts = Vec::new();
+        let mut thinking_starts = 0;
+        let mut metered = false;
         while let Ok(event) = receiver.try_recv() {
             assert_ne!(json!(event)["type"], "retry-reminder");
             match event {
+                RuntimeEvent::ThinkingStarted => thinking_starts += 1,
+                RuntimeEvent::Telemetry { stats } if stats.total_tokens == 750 => metered = true,
                 RuntimeEvent::ReasoningDelta { delta } | RuntimeEvent::TextDelta { delta } => events.push(delta),
+                RuntimeEvent::ToolStarted { id, arguments, .. } => starts.push((id, arguments)),
                 RuntimeEvent::ToolFinished { outcome } => events.push(outcome.tool_call_id),
                 RuntimeEvent::Error { message } => panic!("{message}"),
                 _ => {}
             }
         }
+        assert_eq!(thinking_starts, 1);
+        if extend {
+            assert_eq!(events.remove(0), "推导一");
+            if !concierge { assert!(metered); }
+        }
         if tools_first {
+            assert_eq!(starts, [
+                ("first".into(), r#"{"paperId":"A"}"#.into()),
+                ("second".into(), r#"{"paperId":"B"}"#.into()),
+            ]);
+            events[1..3].sort();
             assert_eq!(events, ["思考完成", "first", "second", "后续"]);
         } else {
             assert_eq!(events, ["思考", "完成", "开头", "原流尾部"]);
         }
-        let requests = server.await.unwrap();
+        let mut requests = server.await.unwrap();
+        if extend {
+            let continued = requests.remove(1);
+            let base = &requests[0][..requests[0].len() - usize::from(resume)];
+            assert_eq!(continued.len(), base.len() + 1);
+            assert_eq!(&continued[..base.len()], base);
+            let note = continued.last().unwrap()["content"].as_str().unwrap();
+            assert!(note.contains("推导一") && note.contains("不要重新规划"));
+            assert_eq!(note.contains("f1-formula y=440 h=200推导一"), resume);
+            assert!(!note.contains("旧错误"));
+            assert!(!json!(requests).to_string().contains("推导一"));
+        }
         assert_eq!(requests.len(), if tools_first { 2 } else { 1 });
         let wire = json!(requests).to_string();
         for excluded in ["本地错误", "旧方案", "旧错误", "上次回复", "工作草稿"] {
@@ -349,14 +397,21 @@
             let appended = &requests[1][base_len..];
             assert_eq!(appended.len(), 3);
             assert_eq!(appended[0]["reasoning_content"], "思考完成");
-            assert_eq!(appended[0]["tool_calls"][0]["function"]["arguments"], "{}");
+            assert_eq!(appended[0]["tool_calls"][0]["function"]["arguments"], starts[0].1);
             assert_eq!(appended[1]["tool_call_id"], "first");
             assert_eq!(appended[2]["tool_call_id"], "second");
         }
         let saved = runtime.vault.load_notebook(&doc.id).unwrap();
         let row = if concierge { &saved.concierge_sessions[0].messages[1] } else { &saved.sessions[0].messages[1] };
-        assert_eq!(row.reasoning.as_deref(), Some("旧方案\n\nf1-formula y=440 h=200\n\n思考完成"));
+        let extra = if extend { "推导一" } else { "" };
+        assert_eq!(row.reasoning.as_ref().unwrap(), &format!("旧方案\n\nf1-formula y=440 h=200\n\n{extra}思考完成"));
         assert_eq!(row.text, if tools_first { "后续" } else { "开头原流尾部" });
+        let saved_calls: Vec<_> = row.timeline.iter().filter_map(|entry| match entry {
+            MessageTimelineEntry::Tool { tool_call_id, arguments: Some(args), pending: Some(false), .. }
+                => Some((tool_call_id.clone(), args.clone())),
+            _ => None,
+        }).collect();
+        assert_eq!(saved_calls, starts);
         assert!(!row.timeline.iter().any(|entry| matches!(entry, MessageTimelineEntry::System { .. })));
         assert!(matches!(row.timeline.last(), Some(MessageTimelineEntry::Text { text }) if text == &row.text));
         assert!(row.turn_recovery.is_none());
@@ -643,31 +698,60 @@
 
     async fn check_lab_turn(branch: bool) {
         use serde_json::json;
+        const STYLE: &str = "/*layout*/";
+        const UPDATED: &str = "output{font-weight:600}";
+        const CHECK: &str = "t.click('button');t.textIncludes('output','1 m/s')";
         let dir = std::env::temp_dir().join(format!("jj_lab_turn_{}", Uuid::new_v4()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
-            for round in 0..2 {
+            let mut lab_id = String::new();
+            for round in 0..5 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let req = read_turn_request(&mut socket).await;
                 let tools = req["tools"].as_array().unwrap();
                 for name in ["lab_upsert","lab_read","lab_patch","lab_run_tests"] {
                     assert!(tools.iter().any(|t| t["function"]["name"] == name));
                 }
+                if round == 0 {
+                    let prompt = req["messages"].to_string();
+                    assert!(prompt.contains("lab_upsert 先交可操作首版"));
+                    assert!(prompt.contains("lab_patch 分段补齐"));
+                    let create = &tools.iter().find(|t| t["function"]["name"] == "lab_upsert").unwrap()["function"];
+                    assert!(create["description"].as_str().unwrap().contains("避免长时间推演"));
+                    let script = &create["parameters"]["properties"]["script"]["description"];
+                    assert!(script.as_str().unwrap().contains("窄屏单列"));
+                }
                 if round == 0 && branch {
                     assert!(tools.iter().any(|t| t["function"]["name"] == "open_teaching_stage"));
                     assert!(!tools.iter().any(|t| t["function"]["name"] == "delegate_teaching_task"));
                     assert!(req["messages"].to_string().contains("页面内步骤不提交教学 Step"));
                 }
-                let delta = if round == 0 {
-                    let lab = json!({"title":"速度","labId":"speed","script":"function mount(){}","tests":"t.ok(true)"});
-                    json!({"tool_calls":[
-                        {"index":0,"id":"write","type":"function","function":{"name":"lab_upsert","arguments":lab.to_string()}},
-                        {"index":1,"id":"test","type":"function","function":{"name":"lab_run_tests","arguments":json!({"labId":"speed"}).to_string()}}
-                    ]})
-                } else {
-                    assert!(req["messages"].to_string().contains("lab-assertion-ok"));
-                    json!({"content":"实验完成"})
+                let call = |name: &str, args: serde_json::Value| json!({"tool_calls":[{
+                    "index":0,"id":format!("lab-{round}"),"type":"function",
+                    "function":{"name":name,"arguments":args.to_string()}
+                }]});
+                let delta = match round {
+                    0 => call("lab_upsert", json!({
+                        "title":"速度","style":STYLE,"tests":CHECK,
+                        "script":"function mount(root,{ui}){const v=ui.readout('0 m/s');root.append(v,ui.button('启动',()=>v.value='1 m/s'))}"
+                    })),
+                    1 => {
+                        let saved = req["messages"].as_array().unwrap().iter()
+                            .find(|m| m["tool_call_id"] == "lab-0").unwrap();
+                        let manifest: serde_json::Value = serde_json::from_str(saved["content"].as_str().unwrap()).unwrap();
+                        lab_id = manifest["labId"].as_str().unwrap().to_owned();
+                        call("lab_run_tests", json!({"labId":lab_id}))
+                    }
+                    2 => {
+                        assert!(req["messages"].to_string().contains("lab-assertion-ok"));
+                        call("lab_patch", json!({"labId":lab_id,"file":"style","oldText":STYLE,"newText":UPDATED}))
+                    }
+                    3 => call("lab_run_tests", json!({"labId":lab_id})),
+                    _ => {
+                        assert_eq!(req["messages"].to_string().matches("lab-assertion-ok").count(), 2);
+                        json!({"content":"实验完成"})
+                    }
                 };
                 let data = json!({"choices":[{"index":0,"delta":delta}]});
                 socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {data}\n\ndata: [DONE]\n\n").as_bytes()).await.unwrap();
@@ -702,15 +786,22 @@
             doc.active_session_id.clone(), None, None, None, tx);
         let events = async {
             let mut actual = Vec::new();
+            let mut opened = None;
             while let Some(event) = rx.recv().await {
                 match event {
                     RuntimeEvent::UiEffect { effect: StudyUiEffect::OpenLab {lab_id,..} } => {
-                        assert_eq!(lab_id,"speed");
+                        opened = Some(lab_id);
                         actual.push("open");
+                    }
+                    RuntimeEvent::UiEffect { effect: StudyUiEffect::LabUpdated { lab_id } } => {
+                        assert_eq!(opened.as_ref(), Some(&lab_id));
+                        actual.push("patch");
                     }
                     RuntimeEvent::LabTestRequired {request} => {
                         assert_eq!(request.notebook_id,doc.id);
-                        assert_eq!(request.lab.tests,"t.ok(true)");
+                        assert_eq!(opened.as_ref(), Some(&request.lab.manifest.lab_id));
+                        assert_eq!(request.lab.tests, CHECK);
+                        assert_eq!(request.lab.style, if actual.contains(&"patch") { UPDATED } else { STYLE });
                         actual.push("test");
                         let result = serde_json::from_value(json!({
                             "ok":true,"passed":1,"failed":0,"durationMs":3,"assertions":[{"ok":true,"message":"lab-assertion-ok"}],
@@ -728,7 +819,7 @@
                     _ => {}
                 }
             }
-            assert_eq!(actual,["open","test","finish"]);
+            assert_eq!(actual,["open","test","patch","test","finish"]);
         };
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             tokio::join!(turn, events);

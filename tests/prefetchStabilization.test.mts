@@ -16,13 +16,17 @@ test('step-mode prefetch uses a singleton observer, zero timeout, live-attach jo
   const prefetchRsFull = read('src-tauri/crates/kernel-runtime/src/prefetch.rs');
   const prefetchRs = prefetchRsFull.slice(0, prefetchRsFull.indexOf('#[cfg(test)]'));
   assert.doesNotMatch(prefetchRs, /tokio::time::timeout\(/);
-  assert.match(prefetchRs, /max_tokens: max_tokens_for_effort\(cfg\.reasoning_effort\),/);
-  assert.match(prefetchRs, /reasoning_effort: cfg\.reasoning_effort,/);
+  assert.match(prefetchRs, /checkpoint\.build_request\(cfg, shadow_history, &tools, &turn_key\)/);
+  const request = read('src-tauri/crates/kernel-runtime/src/reasoning_resume.rs');
+  assert.match(request, /context_budget::request_output_tokens\(cfg, self\.continuing\(\)\)/);
+  assert.match(read('src-tauri/crates/kernel-runtime/src/context_budget.rs'), /max_tokens_for_effort\(cfg\.reasoning_effort\)/);
+  assert.match(request, /reasoning_effort: cfg\.reasoning_effort,/);
   assert.match(prefetchRs, /pub reason: Option<String>,/);
   assert.match(prefetchRs, /status: "reused", record: Some/);
 
   const controller = read('src/components/StepAutoController.tsx');
   assert.match(controller, /const MAX_PREFETCH_RETRIES = 2;/);
+  assert.match(controller, /reason === 'thinking-limit'\s*\? MAX_PREFETCH_RETRIES \+ 1/);
   assert.match(controller, /const PREFETCH_RETRY_DELAYS_MS = \[3000, 8000\];/);
   assert.match(controller, /status === 'skipped:turn-active' \|\| status === 'skipped:empty-history' \|\| status === 'skipped:no-session'/);
   assert.match(controller, /else if \(update\.state === 'failed'\)/);

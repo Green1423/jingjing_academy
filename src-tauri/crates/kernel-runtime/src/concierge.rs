@@ -265,7 +265,7 @@ impl AcademyRuntime {
             .unwrap_or_default();
         let mut checkpoint = ThinkingCheckpoint::from_retry(
             &self.llm, retry.as_ref(), previous, &cfg, false,
-        ).await;
+        ).await.unwrap_or_default();
 
         let (ask_tx, mut ask_rx) = mpsc::channel::<AskUserRequest>(8);
         let tx_for_asks = tx.clone();
@@ -341,6 +341,7 @@ impl AcademyRuntime {
             teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
             cancel: Some(cancel.clone()),
         };
+        let tool_ctx = Arc::new(tool_ctx);
         let concierge_tools = self
             .tools
             .schemas_for_role(TeachingMode::Concierge, tool_role);
@@ -358,18 +359,9 @@ impl AcademyRuntime {
             if cancel.is_cancelled() {
                 break;
             }
-            let mut current_checkpoint = checkpoint.take();
-            let mut build_request = |history: &[Message]| GenerateRequest {
-                provider: cfg.provider.clone(),
-                model: cfg.model.clone(),
-                messages: ThinkingCheckpoint::request_messages(
-                    current_checkpoint.as_mut(), history, &concierge_tools, &cfg,
-                ),
-                tools: concierge_tools.clone(),
-                max_tokens: 8192,
-                reasoning_effort: cfg.reasoning_effort,
-                session_id: Some(turn_key.clone()),
-            };
+            let reasoning_start = accumulated_reasoning.len();
+            let mut build_request = |history: &[Message]|
+                checkpoint.build_request(&cfg, history, &concierge_tools, &turn_key);
             let mut stream_res = self.request_provider_stream(build_request(&messages), cancel.clone()).await;
             if let Err(ref e) = stream_res {
                 let err_lower = e.to_string().to_ascii_lowercase();
@@ -410,7 +402,7 @@ impl AcademyRuntime {
             };
 
             let mut blk = BlockAssembler::default();
-            let mut announced_thinking = false;
+            let mut announced_thinking = checkpoint.continuing();
             let mut stream_failed = false;
             while let Some(item) = stream.next().await {
                 match item {
@@ -440,7 +432,7 @@ impl AcademyRuntime {
                             }
                             StreamChunk::ToolCallStart { id, name, .. } => {
                                 let _ = tx
-                                    .send(RuntimeEvent::ToolStarted {
+                                    .send(RuntimeEvent::ToolPreparing {
                                         id: id.clone(),
                                         name: name.clone(),
                                     })
@@ -465,7 +457,13 @@ impl AcademyRuntime {
 
             drop(stream);
             if !stream_failed && !cancel.is_cancelled() {
-                if let Some(error) = retry_timeline.incomplete_response(&blk) {
+                if blk.thinking_cut_short()
+                    && checkpoint.extend_once(&self.llm, &cfg, &messages, &concierge_tools, &blk.usage,
+                        &accumulated_reasoning[reasoning_start..]).await
+                {
+                    continue;
+                }
+                if let Some(error) = retry_timeline.incomplete_response(&blk, &checkpoint) {
                     stream_failed = true;
                     let _ = tx.send(error).await;
                 }
@@ -487,9 +485,7 @@ impl AcademyRuntime {
             }
 
             let mut assistant_msg = blk.into_message();
-            if let Some(checkpoint) = current_checkpoint {
-                checkpoint.complete(&mut assistant_msg);
-            }
+            checkpoint.complete(&mut assistant_msg);
             let tool_calls: Vec<(String, String, String)> = assistant_msg
                 .content
                 .iter()
@@ -518,21 +514,20 @@ impl AcademyRuntime {
             let mut round_all_errors = true;
             let mut round_had_effect = false;
             let mut executed_for_visual: Vec<(String, String)> = Vec::new();
-            for (tc_id, tc_name, tc_args) in tool_calls {
+            let mut batch = crate::tool_batch::ToolBatch::new(
+                tool_calls, &self.tools, &tool_ctx, tool_role, crate::tool_batch::Events::Turn(&tx),
+            ).await;
+            while let Some(((tc_id, tc_name, tc_args), read)) = batch.next(TeachingMode::Concierge, &cancel).await {
                 if cancel.is_cancelled() {
                     break;
                 }
-                let outcome = self
-                    .tools
-                    .execute_one_allowed_for_role(
-                        &tc_id,
-                        &tc_name,
-                        &tc_args,
-                        &tool_ctx,
-                        TeachingMode::Concierge,
-                        tool_role,
-                    )
-                    .await;
+                let reported = read.is_some();
+                let outcome = match read {
+                    Some(outcome) => outcome,
+                    None => self.tools.execute_one_allowed_for_role(
+                        &tc_id, &tc_name, &tc_args, &tool_ctx, TeachingMode::Concierge, tool_role,
+                    ).await,
+                };
                 if !outcome.is_error {
                     executed_for_visual.push((tc_name.clone(), tc_args.clone()));
                     round_all_errors = false;
@@ -546,7 +541,7 @@ impl AcademyRuntime {
                         .await;
                 }
                 tool_msgs.push(SessionMessage {
-                    id: format!("cm-t-{}", outcome.tool_call_id),
+                    id: format!("{}{}", if is_system { "sys-t-" } else { "cm-t-" }, outcome.tool_call_id),
                     role: "tool".into(),
                     text: outcome.content.clone(),
                     reasoning: None,
@@ -567,8 +562,10 @@ impl AcademyRuntime {
                     &outcome.content,
                     outcome.is_error,
                 ));
-                retry_timeline.finish_tool(&outcome);
-                let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
+                retry_timeline.finish_tool(&outcome, &tc_args);
+                if !reported {
+                    let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
+                }
             }
             let tdoc_snap = turn_doc.read().await.clone();
             if let Err(message) = self.persist_concierge_doc_update_from_base(

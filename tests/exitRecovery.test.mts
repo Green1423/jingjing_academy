@@ -110,7 +110,7 @@ test('classroom prefill streams across Step exit, saves in place and Next consum
   const release = Promise.withResolvers<any>();
   const tool = { kind: 'tool', toolCallId: 'c', toolName: 'commit_step' };
   handlers.set('read_prefetch_chat', args => args.cursor === 0
-    ? { cursor: 2, entries: [{ kind: 'reasoning', text: '思路' }, { ...tool, pending: true, text: '' }], ready: false }
+    ? { cursor: 2, entries: [{ kind: 'reasoning', text: '思路' }, { ...tool, pending: true, arguments: '{"summary":"代入"}', text: '' }], ready: false }
     : release.promise);
   const watching = watchPrefillChat(store, prefill);
   await store.getState().exitStepMode();
@@ -132,6 +132,7 @@ test('classroom prefill streams across Step exit, saves in place and Next consum
   assert.deepEqual(s.chatItems.map(m => m.text), ['原课堂记录', prefill.prompt, '第三步讲解']);
   assert.deepEqual(s.chatItems[2].timeline.map(t => t.kind), ['reasoning', 'tool', 'text']);
   assert.equal(s.chatItems[2].timeline[1].pending, false);
+  assert.equal(s.chatItems[2].timeline[1].arguments, '{"summary":"代入"}');
   assert.equal(s.chatItems[2].thinkingDurationSec, 2);
   assert.deepEqual(disk().sessions[0].messages, s.chatItems);
   assert.deepEqual(disk().sessions[2].messages, []);

@@ -99,20 +99,11 @@ impl ChatTarget {
             match &mut entry {
                 Reasoning { text } => row.reasoning.get_or_insert_with(String::new).push_str(text),
                 Text { text } => row.text.push_str(text),
-                Tool { tool_call_id, pending, text, is_error, .. } => {
+                Tool { pending, text, is_error, .. } => {
                     if *pending == Some(true) {
                         *pending = Some(false);
                         *is_error = Some(true);
                         *text = "工具调用已中断，未返回结果。".into();
-                    }
-                    if let Some(previous) = row
-                        .timeline
-                        .iter_mut()
-                        .rev()
-                        .find(|e| matches!(e, Tool { tool_call_id: id, .. } if id == tool_call_id))
-                    {
-                        *previous = entry;
-                        continue;
                     }
                 }
                 _ => continue,

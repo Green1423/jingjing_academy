@@ -1,6 +1,6 @@
 //! The teaching turn loop (`run_turn`). Provider adapters own the stream retry
-//! budget; the runtime only issues explicit context-compaction/image recovery
-//! requests and never wraps ordinary stream calls in a second retry loop.
+//! budget. Context/image recovery and reasoning continuation are distinct from
+//! transport retries and never replay a failed stream automatically.
 
 use super::*;
 use crate::reasoning_resume::ThinkingCheckpoint;
@@ -170,6 +170,7 @@ pub(crate) fn append_turn_input(
 pub(crate) struct RetryTimeline {
     timeline: Vec<MessageTimelineEntry>,
     has_new_output: bool,
+    retry: bool,
 }
 
 impl RetryTimeline {
@@ -186,12 +187,11 @@ impl RetryTimeline {
         if !matches!(timeline.last(), Some(MessageTimelineEntry::Failure { .. })) {
             timeline.push(MessageTimelineEntry::Failure { text: "上次回复中断。".into() });
         }
-        Self { timeline, has_new_output: false }
+        Self { timeline, has_new_output: false, retry: true }
     }
 
     pub(crate) fn record(&mut self, chunk: &StreamChunk) {
         use MessageTimelineEntry as Entry;
-        if self.timeline.is_empty() { return; }
         match chunk {
             StreamChunk::ReasoningDelta { delta, .. } if !delta.is_empty() => {
                 if let Some(Entry::Reasoning { text }) = self.timeline.last_mut() {
@@ -210,9 +210,14 @@ impl RetryTimeline {
             }
             StreamChunk::ToolCallStart { id, name, .. } => {
                 self.has_new_output = true;
+                if self.timeline.iter().rev().take_while(|e| !matches!(e, Entry::Failure { .. }))
+                    .any(|e| matches!(e, Entry::Tool { tool_call_id, pending: Some(true), .. } if tool_call_id == id))
+                {
+                    return;
+                }
                 self.timeline.push(Entry::Tool {
                     tool_call_id: id.clone(), tool_name: name.clone(), text: String::new(),
-                    is_error: None, pending: Some(true),
+                    arguments: None, is_error: None, pending: Some(true),
                 });
             }
             _ => {}
@@ -220,12 +225,14 @@ impl RetryTimeline {
     }
 
     pub(crate) fn missing_output(&self) -> bool {
-        !self.timeline.is_empty() && !self.has_new_output
+        self.retry && !self.has_new_output
     }
 
-    pub(crate) fn incomplete_response(&self, blocks: &BlockAssembler) -> Option<RuntimeEvent> {
+    pub(crate) fn incomplete_response(&self, blocks: &BlockAssembler, checkpoint: &ThinkingCheckpoint<'_>) -> Option<RuntimeEvent> {
         let message = if blocks.thinking_cut_short() {
-            "思考时已达到本次输出上限，尚未生成正文。"
+            checkpoint.limit_message()
+        } else if checkpoint.continuing() && !blocks.has_answer_or_tool() {
+            "自动续接未返回正文或工具调用，请重试。"
         } else if self.missing_output() {
             "重试未返回正文或工具调用，请重试。"
         } else {
@@ -234,10 +241,11 @@ impl RetryTimeline {
         Some(RuntimeEvent::Error { message: message.into() })
     }
 
-    pub(crate) fn finish_tool(&mut self, outcome: &ToolOutcome) {
+    pub(crate) fn finish_tool(&mut self, outcome: &ToolOutcome, args: &str) {
         for entry in self.timeline.iter_mut().rev() {
-            if let MessageTimelineEntry::Tool { tool_call_id, text, is_error, pending, .. } = entry {
-                if *tool_call_id == outcome.tool_call_id {
+            if let MessageTimelineEntry::Tool { tool_call_id, arguments, text, is_error, pending, .. } = entry {
+                if *pending == Some(true) && *tool_call_id == outcome.tool_call_id {
+                    *arguments = Some(args.to_owned());
                     *text = outcome.content.clone();
                     *is_error = Some(outcome.is_error);
                     *pending = Some(false);
@@ -248,7 +256,11 @@ impl RetryTimeline {
     }
 
     pub(crate) fn finalize(mut self, message: &mut SessionMessage) {
-        if self.timeline.is_empty() { return; }
+        // Keep tool arguments and their exact positions even if the origin UI
+        // was closed before its first progress save.
+        if !self.retry && !self.timeline.iter().any(|e| matches!(e, MessageTimelineEntry::Tool { .. })) {
+            return;
+        }
         let mut length = 0;
         let mut parts = Vec::new();
         for entry in &self.timeline {
@@ -258,7 +270,9 @@ impl RetryTimeline {
                 _ => {}
             }
         }
-        message.reasoning = (!parts.is_empty()).then(|| parts.join("\n\n"));
+        if self.retry {
+            message.reasoning = (!parts.is_empty()).then(|| parts.join("\n\n"));
+        }
         if let Some(tail) = message.text.get(length..).filter(|tail| !tail.is_empty()) {
             self.timeline.push(MessageTimelineEntry::Text { text: tail.into() });
         }
@@ -273,11 +287,11 @@ fn register_branch_task(assembler: &mut PromptAssembler, active_teaching_mode: T
         text: if active_teaching_mode == TeachingMode::SlideStep {
             "当前角色是幻灯片教学支线讲师。只完成分派任务，先读课件与资料，再用 slide_create_deck 一次提交整套页面和每页对应的 Step 讲稿 stepNarration，至少两页。系统同步生成一页一个 Step，最后一页收尾。旧课件补齐后用 slide_prepare_steps。检查后结束回合，勿逐步提交、切换舞台或委派。".into()
         } else if active_teaching_mode == TeachingMode::GeneralChat {
-            "当前是教学支线，按【本次具体教学任务】选择工具，不再委派。交互网页、可点击的分步演示或仿真直接使用交互实验室 lab_upsert，写可运行的控件和状态变化，用 lab_run_tests 自检。页面内步骤不提交教学 Step，不用自由画布。笔记和试卷用各自工具。仅制作画布、导图、数学画板、幻灯片或词卡文件时调用一次 open_teaching_stage，随后按对应模式制作。".into()
+            "当前是教学支线，严禁在聊天对话框正文讲解知识点，必须按【本次具体教学任务】调用对应工具在舞台、交互实验室或工件中交付，不再委派，聊天只做简短汇报。交互网页、可点击的分步演示或仿真用交互实验室。新建时确定核心操作就用 lab_upsert 提交能看到变化的首版，已有实验先 lab_read。本回合继续用 lab_patch 分段补齐，lab_run_tests 验证。页面内步骤不提交教学 Step，不用自由画布。笔记和试卷用各自工具（写完笔记也不得在聊天正文代替舞台授课）。制作画布、导图、数学画板、幻灯片或词卡讲解时调用一次 open_teaching_stage，随后按对应模式制作。".into()
         } else if matches!(active_teaching_mode, TeachingMode::ExamMode | TeachingMode::FlashcardMode) {
             "当前角色是教学支线制作讲师。只完成分派的笔记、词卡、闪卡或试卷任务。读取相关资料，使用当前舞台可用工具完成内容后结束，不创建 Step，不切换舞台或委派任务。".into()
         } else {
-            "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本回合只制作系统分配的当前一个 Step，优先把当前知识组拆小，不要把整节内容都堆进首步 → ③ 画布新建的每张卡必须传 connectFrom=已有卡 id（系统自动连边），并用 stage_point_and_say 对本次新建/更新的每张卡逐张写正式教学讲稿（bubble 是界面展示：数学公式/符号用标准 $...$ / $$...$$，保留变量与推导；绝不为 TTS 改写成纯汉字口语稿） → ④ 只调用一次 commit_step 提交并结束本回合，等待学习者手动下一步。**教学支线首步必须 isFinal:false**：首步不能结束整节，即使已写完一批内容，系统也会把提前填写的 isFinal/completed=true 纠正为 false；至少再用一个后续 Step（续篇、例题或小结）讲清后才能标记完成。之后按学习者手动 Next 继续一个 Step。禁止一次提交多个 Step、自行填写 stepBadge/S1/S2 或自行声明已完成后续 Step；不要把未连接的卡留给学习者。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套；每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into()
+            "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本回合只制作系统分配的当前一个 Step，优先把当前知识组拆小，不要把整节内容都堆进首步 → ③ 画布新建的每张卡必须传 connectFrom=已有卡 id（系统自动连边），并用 stage_point_and_say 对本次新建/更新的每张卡逐张写正式教学讲稿（bubble 是界面展示：数学公式/符号用标准 $...$ / $$...$$，保留变量与推导；绝不为 TTS 改写成纯汉字口语稿） → ④ 只调用一次 commit_step 提交并结束本回合，等待学习者手动下一步；严禁在聊天对话框正文复述或展开讲解讲稿。**教学支线首步必须 isFinal:false**：首步不能结束整节，即使已写完一批内容，系统也会把提前填写的 isFinal/completed=true 纠正为 false；至少再用一个后续 Step（续篇、例题或小结）讲清后才能标记完成。之后按学习者手动 Next 继续一个 Step。禁止一次提交多个 Step、自行填写 stepBadge/S1/S2 或自行声明已完成后续 Step；不要把未连接的卡留给学习者。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套；每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into()
         },
         interpolate: false,
         complete: false,
@@ -700,6 +714,7 @@ impl AcademyRuntime {
             cancel: Some(cancel.clone()),
         };
 
+        let tool_ctx = Arc::new(tool_ctx);
         // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
         let mut mode_tools = self.tools.schemas_for_role(active_teaching_mode, tool_role);
         if staged_next_step {
@@ -726,7 +741,7 @@ impl AcademyRuntime {
             .unwrap_or_default();
         let mut checkpoint = ThinkingCheckpoint::from_retry(
             &self.llm, retry.as_ref(), previous, &cfg, staged_next_step,
-        ).await;
+        ).await.unwrap_or_default();
         let mut thinking_started_at: Option<Instant> = None;
         let mut thinking_duration_sec: Option<f64> = None;
         let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
@@ -775,18 +790,9 @@ impl AcademyRuntime {
             {
                 let _ = tx.send(RuntimeEvent::Compacted { report }).await;
             }
-            let mut current_checkpoint = checkpoint.take();
-            let mut build_request = |history: &[Message]| GenerateRequest {
-                provider: cfg.provider.clone(),
-                model: cfg.model.clone(),
-                messages: ThinkingCheckpoint::request_messages(
-                    current_checkpoint.as_mut(), history, &mode_tools, &cfg,
-                ),
-                tools: mode_tools.clone(),
-                max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
-                reasoning_effort: cfg.reasoning_effort,
-                session_id: Some(turn_key.clone()),
-            };
+            let reasoning_start = accumulated_reasoning.len();
+            let mut build_request = |history: &[Message]|
+                checkpoint.build_request(&cfg, history, &mode_tools, &turn_key);
 
             let started = Instant::now();
             let mut stream_res = self.request_provider_stream(build_request(&local_history), cancel.clone()).await;
@@ -906,7 +912,7 @@ impl AcademyRuntime {
             };
 
             let mut assembler_blk = BlockAssembler::default();
-            let mut announced_thinking = false;
+            let mut announced_thinking = checkpoint.continuing();
             let mut stream_failed = false;
 
             while let Some(item) = stream.next().await {
@@ -948,7 +954,7 @@ impl AcademyRuntime {
                                     thinking_duration_sec = Some(start.elapsed().as_secs_f64().max(1.0).round());
                                 }
                                 let _ = tx
-                                    .send(RuntimeEvent::ToolStarted {
+                                    .send(RuntimeEvent::ToolPreparing {
                                         id: id.clone(),
                                         name: name.clone(),
                                     })
@@ -986,7 +992,13 @@ impl AcademyRuntime {
                 drop(all);
                 let _ = tx.send(RuntimeEvent::Telemetry { stats: stats_snapshot.clone() }).await;
                 self.persist_telemetry(&turn_key, &stats_snapshot, last_usage.as_ref(), Some(&origin_doc_id)).await;
-                if let Some(error) = retry_timeline.incomplete_response(&assembler_blk) {
+                if assembler_blk.thinking_cut_short() && !cancel.is_cancelled()
+                    && checkpoint.extend_once(&self.llm, &cfg, &local_history, &mode_tools, &assembler_blk.usage,
+                        &accumulated_reasoning[reasoning_start..]).await
+                {
+                    continue;
+                }
+                if let Some(error) = retry_timeline.incomplete_response(&assembler_blk, &checkpoint) {
                     stream_failed = true;
                     if !cancel.is_cancelled() { let _ = tx.send(error).await; }
                 }
@@ -1058,9 +1070,7 @@ impl AcademyRuntime {
             }
 
             let mut assistant_msg = assembler_blk.into_message();
-            if let Some(checkpoint) = current_checkpoint {
-                checkpoint.complete(&mut assistant_msg);
-            }
+            checkpoint.complete(&mut assistant_msg);
             let mut tool_calls: Vec<(String, String, String)> = assistant_msg
                 .content
                 .iter()
@@ -1113,7 +1123,10 @@ impl AcademyRuntime {
             let round_start_revision = tool_ctx.document.read().await.revision;
             let mut round_had_effect = false;
             let mut round_all_errors = true;
-            for (tc_id, tc_name, tc_args) in tool_calls {
+            let mut batch = crate::tool_batch::ToolBatch::new(
+                tool_calls, &self.tools, &tool_ctx, tool_role, crate::tool_batch::Events::Turn(&tx),
+            ).await;
+            while let Some(((tc_id, tc_name, tc_args), read)) = batch.next(current_mode, &cancel).await {
                 if cancel.is_cancelled() {
                     let aborted_res = Message::tool_result(
                         &tc_id,
@@ -1143,7 +1156,10 @@ impl AcademyRuntime {
                         }
                     }
                 }
-                let outcome = if mainline_locked && mainline_file_or_step_tool(&tc_name) {
+                let reported = read.is_some();
+                let outcome = if let Some(outcome) = read {
+                    outcome
+                } else if mainline_locked && mainline_file_or_step_tool(&tc_name) {
                     ToolOutcome::mainline_read_only(&tc_id, &tc_name)
                 } else if mainline_teaching_blocked && mainline_teaching_tool(&tc_name) {
                     ToolOutcome::mainline_teaching_read_only(&tc_id, &tc_name)
@@ -1383,8 +1399,10 @@ impl AcademyRuntime {
                 if owns_view() {
                     self.history.write().await.push(tool_res_msg);
                 }
-                retry_timeline.finish_tool(&outcome);
-                let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
+                retry_timeline.finish_tool(&outcome, &tc_args);
+                if !reported {
+                    let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
+                }
             }
             if !deferred_reminders.is_empty() {
                 local_history.extend(deferred_reminders.clone());
@@ -1762,8 +1780,8 @@ impl AcademyRuntime {
     /// Issues exactly one provider stream request. Retry ownership lives in the
     /// provider adapters (`kernel-llm::retry::retry_stream`, three attempts
     /// total, first-item guard); adding an outer retry loop here multiplies the
-    /// budget and stacks both backoffs. The only follow-up requests are the
-    /// explicit context-compaction/image-strip recovery paths at the call sites.
+    /// budget and stacks both backoffs. A length continuation follows a completed
+    /// stream and carries new progress, independently of transport retries.
     pub(crate) async fn request_provider_stream(
         &self,
         req: GenerateRequest,

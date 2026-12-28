@@ -230,8 +230,11 @@ pub fn serialize_anthropic_request(req: &GenerateRequest, is_deepseek: bool) -> 
                     ReasoningEffort::Max => 16384,
                     ReasoningEffort::Off => 0,
                 };
-                if budget > 0 {
-                    body["max_tokens"] = json!(req.max_tokens.max(budget + 4096));
+                // max_tokens is the caller's ceiling. Keep room for the answer
+                // without silently exceeding a gateway's advertised limit.
+                if req.max_tokens > 1024 {
+                    let answer = (req.max_tokens / 4).clamp(1, 4096);
+                    let budget = budget.min((req.max_tokens - answer).max(1024));
                     body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
                 }
             }
@@ -833,6 +836,27 @@ mod tests {
         assert_eq!(blocks[1]["type"], "tool_result");
         assert_eq!(blocks[1]["tool_use_id"], "call_orphan");
         assert_eq!(blocks[2]["type"], "text");
+    }
+
+    #[test]
+    fn thinking_budget_leaves_answer_room_without_raising_the_request_limit() {
+        for (max_tokens, budget) in [(16_384, 12_288), (8192, 6144), (1025, 1024), (1024, 0)] {
+            let req = GenerateRequest {
+                provider: "anthropic".into(),
+                model: "test".into(),
+                messages: vec![Message::user("question")],
+                tools: vec![],
+                max_tokens,
+                reasoning_effort: ReasoningEffort::Max,
+                session_id: None,
+            };
+            let wire = serialize_anthropic_request(&req, false);
+            assert_eq!(wire["max_tokens"], max_tokens);
+            assert_eq!(wire["thinking"]["budget_tokens"].as_u64().unwrap_or(0), budget);
+            let compatible = serialize_anthropic_request(&req, true);
+            assert_eq!(compatible["max_tokens"], max_tokens);
+            assert_eq!(compatible["output_config"]["effort"], "max");
+        }
     }
 
     #[test]
