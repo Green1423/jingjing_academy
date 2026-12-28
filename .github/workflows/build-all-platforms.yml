@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
-  NODE_VERSION: "24"
+  NODE_VERSION: "26.15.1"
   PNPM_VERSION: "11.23.0"
   CARGO_TERM_COLOR: always
 
@@ -280,6 +280,9 @@ jobs:
       ANDROID_PLATFORM: platforms;android-37.0
       ANDROID_BUILD_TOOLS: build-tools;36.0.0
       ANDROID_NDK_VERSION: 28.2.13676358
+      # Formal certificate used by shipped Jingjing Academy APKs. Keep the
+      # certificate stable so Android accepts updates over the previous build.
+      ANDROID_RELEASE_CERT_SHA256: 09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75
       # NDK r28 aligns native libraries for 16 KiB pages by default. Keep the
       # linker flags explicit and check the produced library below as well.
       RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
@@ -341,6 +344,43 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Configure stable Android release signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing repository secret $name; refusing to fall back to a throwaway debug signing key."
+              exit 1
+            fi
+          done
+          umask 077
+          signing_dir="$RUNNER_TEMP/jingjing-signing"
+          install -d -m 700 "$signing_dir"
+          keystore="$signing_dir/release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          ANDROID_KEYSTORE_FILE="$keystore" python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          properties = Path("src-tauri/gen/android/keystore.properties")
+          lines = [
+              "storeFile=" + os.environ["ANDROID_KEYSTORE_FILE"],
+              "storePassword=" + os.environ["ANDROID_KEYSTORE_PASSWORD"],
+              "keyAlias=" + os.environ["ANDROID_KEY_ALIAS"],
+              "keyPassword=" + os.environ["ANDROID_KEY_PASSWORD"],
+          ]
+          properties.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          os.chmod(properties, 0o600)
+          print("Configured stable Android release signing from repository secrets.")
+          PY
+
       # Desktop builds intentionally keep "rlib" only to avoid a MinGW DLL
       # limit. Mobile requires cdylib/staticlib for the generated Android
       # RustPlugin; change this only in the disposable CI workspace.
@@ -382,6 +422,12 @@ jobs:
           fi
           build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           "$build_tools/apksigner" verify --verbose "$apk"
+          actual_cert="$("$build_tools/apksigner" verify --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($NF); exit}')"
+          if [ "$actual_cert" != "$ANDROID_RELEASE_CERT_SHA256" ]; then
+            echo "::error::APK signer certificate mismatch: got '$actual_cert', expected stable release certificate."
+            exit 1
+          fi
+          echo "APK signer certificate verified: $actual_cert"
           mkdir -p dist
           cp "$apk" "dist/JingjingAcademy_${version}_arm64.apk"
           ls -lh "dist/JingjingAcademy_${version}_arm64.apk"
@@ -394,6 +440,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      - name: Remove Android signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -f src-tauri/gen/android/keystore.properties "$RUNNER_TEMP/jingjing-signing/release.jks"
+          rmdir "$RUNNER_TEMP/jingjing-signing" 2>/dev/null || true
 
   bundle:
     name: Checksums and all-platform bundle
@@ -456,8 +509,8 @@ jobs:
           retention-days: 30
 
   publish-release:
-    name: Publish tagged GitHub release
-    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.bundle.result == 'success' }}
+    name: Publish GitHub release
+    if: ${{ needs.bundle.result == 'success' }}
     needs:
       - bundle
     runs-on: ubuntu-22.04
@@ -471,10 +524,51 @@ jobs:
           name: jingjing-academy-${{ github.sha }}
           path: dist
 
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version and tag
+        id: release-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Release version: $version -> v$version"
+
+      # Version bumps on main publish automatically. The version tag is created
+      # with GITHUB_TOKEN, which does not recursively trigger another workflow
+      # run. Never move an existing tag: a same-version push at a different
+      # commit must bump the version instead of overwriting release history.
+      - name: Ensure release tag points at this commit
+        shell: bash
+        env:
+          TAG: ${{ steps.release-meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          existing_commit="$(git ls-remote --tags origin "refs/tags/${TAG}^{}" | awk '{print $1}')"
+          if [ -z "$existing_commit" ]; then
+            existing_commit="$(git ls-remote --tags origin "refs/tags/${TAG}" | awk '{print $1}')"
+          fi
+          if [ -n "$existing_commit" ]; then
+            if [ "$existing_commit" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $TAG already points to $existing_commit, not $GITHUB_SHA. Bump the version for this release instead of moving a published tag."
+              exit 1
+            fi
+            echo "Tag $TAG already points at $GITHUB_SHA."
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+            echo "Created tag $TAG at $GITHUB_SHA."
+          fi
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release-meta.outputs.tag }}
+          name: Jingjing Academy ${{ steps.release-meta.outputs.version }}
           files: dist/*
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(steps.release-meta.outputs.version, '-') }}
           fail_on_unmatched_files: true

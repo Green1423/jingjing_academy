@@ -45,7 +45,7 @@
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 20+，以及 [pnpm](https://pnpm.io/)
+- [Node.js](https://nodejs.org/) 26+（LTS），以及 [pnpm](https://pnpm.io/)
 - Rust stable（通过 [rustup](https://rustup.rs/) 安装）
 - [Tauri v2 的平台依赖](https://v2.tauri.app/start/prerequisites/)；Windows 还需要 WebView2
 - Android 构建另需 Tauri Android 工具链与对应 SDK/NDK
