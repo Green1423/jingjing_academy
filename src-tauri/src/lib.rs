@@ -2660,6 +2660,7 @@ async fn export_notebook_file(
     Ok(output_path)
 }
 
+mod attachment_upload;
 mod notebook_drop;
 
 /// Import a v4 ZIP bundle as a brand-new notebook. Deliberately no legacy
@@ -3035,6 +3036,9 @@ pub fn run() {
     delete_study_material,
             import_study_files,
             save_uploaded_study_material,
+            attachment_upload::begin_attachment_upload,
+            attachment_upload::write_attachment_upload,
+            attachment_upload::finish_attachment_upload,
             extract_uploaded_file,
             export_artifact,
             export_notebook_file,

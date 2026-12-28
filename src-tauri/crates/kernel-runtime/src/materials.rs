@@ -133,4 +133,36 @@ impl AcademyRuntime {
         *self.document.write().await = next;
         Ok(src)
     }
+
+    /// Commit an attachment that was already streamed to a private staging
+    /// file by the native upload resource. The large payload never traverses
+    /// IPC as one string and is copied into the Vault in bounded chunks.
+    pub async fn save_uploaded_staged_study_material(
+        &self,
+        notebook_id: &str,
+        file_name: &str,
+        mime_type: Option<String>,
+        staged_path: std::path::PathBuf,
+    ) -> Result<NotebookSource, String> {
+        let _serial = self.save_gate.lock().await;
+        let mut next = self.active_material_notebook(notebook_id).await?.clone();
+        let vault = self.vault.clone();
+        let id = notebook_id.to_owned();
+        let name = file_name.to_owned();
+        let src = tokio::task::spawn_blocking(move || {
+            vault.save_uploaded_staged_file(&id, &name, mime_type.as_deref(), &staged_path)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        next.sources.insert(0, src.clone());
+        next.revision += 1;
+        let next = self
+            .persist_vault_snapshot(next)
+            .await
+            .map_err(|error| format!("保存上传资料失败：{error}"))?;
+        self.invalidate_prefetch_with_reason("revision-changed").await;
+        *self.document.write().await = next;
+        Ok(src)
+    }
 }

@@ -6,7 +6,7 @@ import type {
 } from '@/types/models';
 import { compressImageFile } from '@/utils/imageCompress';
 import * as api from '@/api/kernel';
-import { attachmentError, attachmentKind } from './attachmentPolicy';
+import { attachmentError, attachmentKind, ATTACHMENT_PREVIEW_MAX_BYTES } from './attachmentPolicy';
 
 export function readFileAsBase64(file: File): Promise<string> {
   if (file.size === 0) return Promise.resolve('');
@@ -33,7 +33,7 @@ export async function processFileToComposerAttachment(
   const kind = attachmentKind(file, forceImage);
   const id = `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const base = { id, name, sizeBytes: file.size };
-  if (kind === 'image') {
+  if (kind === 'image' && file.size <= ATTACHMENT_PREVIEW_MAX_BYTES) {
     const image = await compressImageFile(file, name, 1440, 0.86).catch(() => null);
     if (image) {
       return {
@@ -48,7 +48,7 @@ export async function processFileToComposerAttachment(
     // Only the preview is shortened. Save the original File without slicing it.
     const preview = file.size > 192_000 ? file.slice(0, 192_000) : file;
     textContent = (await preview.text()).slice(0, 48_000);
-  } else if (kind === 'document' && api.isTauriRuntime()) {
+  } else if (kind === 'document' && api.isTauriRuntime() && file.size <= ATTACHMENT_PREVIEW_MAX_BYTES) {
     const bytes = await readFileAsBase64(file);
     const extracted = await api.extractUploadedFile(name, bytes).catch(() => '');
     if (extracted) textContent = extracted.slice(0, 48_000);
@@ -69,14 +69,23 @@ export function isLocalAttachment(att: ComposerAttachment) {
 /** Empty base64 represents a valid zero-byte file. Undefined means the original is missing. */
 export async function saveLocalAttachment(notebookId: string, att: ComposerAttachment) {
   const original = att.originalFile;
-  const bytes = original ? await readFileAsBase64(original) : att.base64Data;
-  if (bytes == null || att.existingSourceId) throw new Error('请重新选择本地文件');
-  const mime = original && att.kind === 'image' ? original.type : att.mediaType;
-  const saved = await api.saveUploadedStudyMaterial(notebookId, att.name, mime || null, bytes);
   if (!api.isTauriRuntime()) {
+    const bytes = original ? await readFileAsBase64(original) : att.base64Data;
+    if (bytes == null || att.existingSourceId) throw new Error('请重新选择本地文件');
+    const mime = original && att.kind === 'image' ? original.type : att.mediaType;
+    const saved = await api.saveUploadedStudyMaterial(notebookId, att.name, mime || null, bytes);
     saved.content = original && attachmentKind(original) === 'text' ? await original.text() : att.textContent ?? '';
+    return saved;
   }
-  return saved;
+  if (original) {
+    const mime = original && att.kind === 'image' ? original.type : att.mediaType;
+    // Desktop and Android both stream the original File in bounded raw IPC
+    // chunks; no base64 copy of a large file is ever created in the WebView.
+    return api.saveUploadedStudyMaterialFromFile(notebookId, att.name, mime || null, original);
+  }
+  const bytes = att.base64Data;
+  if (bytes == null || att.existingSourceId) throw new Error('请重新选择本地文件');
+  return api.saveUploadedStudyMaterial(notebookId, att.name, att.mediaType || null, bytes);
 }
 
 /** Upload one file at a time. References already belong to this notebook. */

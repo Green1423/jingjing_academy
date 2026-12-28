@@ -11,6 +11,15 @@ const BINARY_DOC_EXT_RE = new RegExp(`\\.(${documentExtensions.join('|')})$`, 'i
 const TEXT_EXT_RE = new RegExp(`\\.(${textExtensions.join('|')})$`, 'i');
 const TEXT_MIME_RE = /^(text\/|application\/(json|xml|ya?ml|javascript|ecmascript|x-javascript|x-httpd-php|x-sh|sql|toml|x-tex|rtf)(?:;|$))/i;
 
+/**
+ * Files are still accepted at any size and uploaded in bounded chunks. Only
+ * these optional in-memory previews (image re-encode and text extraction) are
+ * skipped for very large sources so Android never has to allocate the file
+ * several times over just to display an attachment chip.
+ * Keep in sync with UPLOAD_PREVIEW_MAX_BYTES in kernel-vault materials.rs.
+ */
+export const ATTACHMENT_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+
 /** Only decode known text formats; arbitrary binary code pages must not enter model context. */
 export function isLikelyTextAttachment(name: string, mime: string): boolean {
   const normalizedMime = (mime || '').trim().toLowerCase();

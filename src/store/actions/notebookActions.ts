@@ -370,14 +370,15 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     const messages = notice ? [notice] : [];
     for (const file of files) {
       try {
-        const b64 = await readFileAsBase64(file);
-        const saved = await api.saveUploadedStudyMaterial(
-          nbId, file.name || `study-${Date.now().toString(36)}`, file.type || null, b64,
-        );
-        if (!api.isTauriRuntime()) {
+        const name = file.name || `study-${Date.now().toString(36)}`;
+        const native = api.isTauriRuntime();
+        const saved = native
+          ? await api.saveUploadedStudyMaterialFromFile(nbId, name, file.type || null, file)
+          : await api.saveUploadedStudyMaterial(nbId, name, file.type || null, await readFileAsBase64(file));
+        if (!native) {
           saved.sizeBytes = file.size;
           if (isLikelyTextAttachment(file.name, file.type)) saved.content = await file.text();
-          if (saved.kind === 'image') saved.content = `data:${file.type};base64,${b64}`;
+          if (saved.kind === 'image') saved.content = `data:${file.type};base64,${await readFileAsBase64(file)}`;
         }
         imported.push(saved);
       } catch (e) {

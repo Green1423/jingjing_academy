@@ -3,6 +3,7 @@ import { attachmentKind } from '@/utils/attachmentPolicy';
 import type { PrefetchChatProjection, PrefetchRecord, PrefetchRegistration } from '@/types/prefetch';
 import { invoke, Channel, Resource } from '@tauri-apps/api/core';
 import { streamNotebookZip } from '@/utils/notebookDrop';
+import { streamFileChunks } from '@/utils/fileChunks';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { retryWithBackoff } from '@/utils/retry';
 import { createTurnDelivery, nextLaunches } from './turnDelivery';
@@ -781,6 +782,37 @@ export async function saveUploadedStudyMaterial(
     mimeType,
     bytesBase64,
   });
+}
+
+/**
+ * Stream a large local attachment without materialising its base64 in JS.
+ * Chunks travel as raw IPC bodies (not JSON) and are written in order by the
+ * native resource; only that bounded chunk is ever held in memory at once.
+ */
+export async function saveUploadedStudyMaterialFromFile(
+  notebookId: string,
+  fileName: string,
+  mimeType: string | null,
+  file: File,
+): Promise<NotebookSource> {
+  if (!isTauriRuntime()) throw new Error('此上传通道仅在桌面或 Android 应用中可用');
+  const pending = new Resource(await invoke<number>('begin_attachment_upload', {
+    notebookId,
+    fileName,
+    mimeType,
+    size: file.size,
+  }));
+  try {
+    await streamFileChunks(file, (chunk, offset) => invoke<void>('write_attachment_upload', chunk, {
+      headers: {
+        'x-attachment-id': String(pending.rid),
+        'x-attachment-offset': String(offset),
+      },
+    }));
+    return await invoke<NotebookSource>('finish_attachment_upload', { uploadId: pending.rid });
+  } finally {
+    await pending.close().catch(error => console.warn('释放附件暂存资源失败', error));
+  }
 }
 
 /**

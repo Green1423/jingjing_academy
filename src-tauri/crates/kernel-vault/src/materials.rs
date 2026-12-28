@@ -14,6 +14,12 @@ use chrono::Utc;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+/// Keep in sync with ATTACHMENT_PREVIEW_MAX_BYTES in src/utils/attachmentPolicy.ts.
+/// This limits optional in-memory preview parsing only; the original file is
+/// always stored in full and can be arbitrarily large.
+const UPLOAD_PREVIEW_MAX_BYTES: u64 = 16 * 1024 * 1024;
+const TEXT_PREVIEW_READ_BYTES: u64 = 4 * 24_000;
+
 /// Encode a previously confined image for a slide, using its signature for the MIME type.
 pub fn study_image_data_url(path: &std::path::Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
@@ -135,6 +141,109 @@ fn text_metadata(kind: &str, mime: &str, bytes: &[u8]) -> (String, String, Strin
     (kind.into(), mime.into(), preview.chars().take(24_000).collect())
 }
 
+fn uploaded_original_name(file_name: &str) -> String {
+    Path::new(file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("study_file")
+        .to_string()
+}
+
+/// Classify an upload whose bytes live in the Vault as a real file. Large PDFs
+/// and Office archives skip only optional text pre-extraction; text previews
+/// read a bounded prefix instead of pulling the whole source into memory.
+fn uploaded_metadata_from_disk(
+    dest_path: &Path,
+    orig_name: &str,
+    size_bytes: u64,
+    mime_hint: &str,
+) -> Result<(String, String, String), VaultError> {
+    let ext = Path::new(orig_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if size_bytes == 0 {
+        return Ok(file_metadata(mime_hint, 0));
+    }
+    if matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+    ) || mime_hint.starts_with("image/")
+    {
+        let mime = if mime_hint.starts_with("image/") {
+            mime_hint.to_string()
+        } else {
+            match ext.as_str() {
+                "jpg" | "jpeg" => "image/jpeg".to_string(),
+                "webp" => "image/webp".to_string(),
+                "gif" => "image/gif".to_string(),
+                "bmp" => "image/bmp".to_string(),
+                _ => "image/png".to_string(),
+            }
+        };
+        return Ok((
+            "image".to_string(),
+            mime,
+            format!(
+                "[学习图片资料] 文件名：{orig_name}（{size_bytes} 字节），可在应用内打开查看与批注。"
+            ),
+        ));
+    }
+    if ext == "pdf" || mime_hint == "application/pdf" {
+        let body = if size_bytes > UPLOAD_PREVIEW_MAX_BYTES {
+            format!(
+                "[PDF 资料] {orig_name}（{size_bytes} 字节）。文件较大，已完整保存至本地 Vault；为降低内存占用，导入时未解析正文。"
+            )
+        } else {
+            let bytes = std::fs::read(dest_path)?;
+            let text = extract_basic_pdf_text(&bytes);
+            if text.trim().is_empty() {
+                format!(
+                    "[PDF 资料] {orig_name}（{size_bytes} 字节）。该 PDF 含公式/图表或为扫描件，已保存至本地 Vault，请调用 `read_pdf_pages` 获取高清页面截图视觉精读。"
+                )
+            } else {
+                text.chars().take(24_000).collect()
+            }
+        };
+        return Ok(("pdf".to_string(), "application/pdf".to_string(), body));
+    }
+    if matches!(ext.as_str(), "docx" | "pptx" | "xlsx") {
+        let (kind, mime, text) = if size_bytes > UPLOAD_PREVIEW_MAX_BYTES {
+            (
+                "doc".to_string(),
+                "application/vnd.openxmlformats-officedocument".to_string(),
+                format!(
+                    "[Office 文档] {orig_name}（{size_bytes} 字节）。文件较大，已完整保存至本地 Vault；为降低内存占用，导入时未解析正文。"
+                ),
+            )
+        } else {
+            let text = extract_ooxml_text(dest_path, &ext).unwrap_or_else(|_| {
+                format!(
+                    "[Office 文档] {orig_name}（{size_bytes} 字节），路径：{}",
+                    dest_path.display()
+                )
+            });
+            (
+                "doc".to_string(),
+                "application/vnd.openxmlformats-officedocument".to_string(),
+                text.chars().take(24_000).collect(),
+            )
+        };
+        return Ok((kind, mime, text));
+    }
+    if let Some(kind) = text_kind(&ext, mime_hint) {
+        use std::io::Read;
+        let mut preview = Vec::new();
+        std::fs::File::open(dest_path)?
+            .take(TEXT_PREVIEW_READ_BYTES)
+            .read_to_end(&mut preview)?;
+        return Ok(text_metadata(kind, mime_hint, &preview));
+    }
+    Ok(file_metadata(mime_hint, size_bytes))
+}
+
 impl VaultStore {
     /// Canonical directory of an existing notebook workspace, or `None` when the
     /// notebook id is malformed or the workspace has not been created yet.
@@ -236,12 +345,7 @@ impl VaultStore {
         let sources_dir = self.notebook_dir(notebook_id).join("sources");
         std::fs::create_dir_all(&sources_dir)?;
 
-        let orig_name = Path::new(file_name)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("study_file")
-            .to_string();
+        let orig_name = uploaded_original_name(file_name);
         let (dest_path, size_bytes) = store_material(&sources_dir, &orig_name, bytes)?;
         let ext = Path::new(&orig_name)
             .extension()
@@ -336,6 +440,39 @@ impl VaultStore {
                 ))
             })?;
         self.save_uploaded_bytes(notebook_id, file_name, mime_type_hint, &bytes)
+    }
+
+    /// Save a byte stream that the native upload resource already staged on
+    /// disk. The file is copied with `std::io::copy`, never collected into a
+    /// `Vec<u8>` or base64 string on this path.
+    pub fn save_uploaded_staged_file(
+        &self,
+        notebook_id: &str,
+        file_name: &str,
+        mime_type_hint: Option<&str>,
+        staged_path: &Path,
+    ) -> Result<NotebookSource, VaultError> {
+        let sources_dir = self.notebook_dir(notebook_id).join("sources");
+        std::fs::create_dir_all(&sources_dir)?;
+        let orig_name = uploaded_original_name(file_name);
+        let (dest_path, size_bytes) = store_material(
+            &sources_dir,
+            &orig_name,
+            std::fs::File::open(staged_path)?,
+        )?;
+        let mime_hint = mime_type_hint.unwrap_or("").to_ascii_lowercase();
+        let (kind, mime_type, extracted) =
+            uploaded_metadata_from_disk(&dest_path, &orig_name, size_bytes, &mime_hint)?;
+        Ok(NotebookSource {
+            id: format!("src-{}", Uuid::new_v4().simple()),
+            title: orig_name,
+            kind,
+            content: extracted,
+            file_path: Some(dest_path.to_string_lossy().into_owned()),
+            size_bytes: Some(size_bytes),
+            mime_type: Some(mime_type),
+            added_at: Utc::now(),
+        })
     }
 
     /// Import a local study file into `notebooks/<notebook_id>/sources/`, extracting
@@ -483,6 +620,26 @@ impl VaultStore {
             .or_else(|| Path::new(&source.title).extension().and_then(|e| e.to_str()))
             .unwrap_or("")
             .to_ascii_lowercase();
+        let preview_bytes = fp_opt
+            .as_deref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let oversized_preview = preview_bytes > UPLOAD_PREVIEW_MAX_BYTES;
+        if oversized_preview
+            && (ext == "pdf"
+                || ext == "docx"
+                || ext == "pptx"
+                || source.kind == "image"
+                || matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"))
+        {
+            return Err(VaultError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "此文件较大（{preview_bytes} 字节），已完整保存在学习资料库中；为避免内存不足，预览器不会整页载入。"
+                ),
+            )));
+        }
 
         if ext == "pdf" {
             let b64 = fp_opt
@@ -566,10 +723,28 @@ impl VaultStore {
             });
         }
 
-        let full_text = fp_opt
-            .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .unwrap_or_else(|| source.content.clone());
+        let full_text = if oversized_preview {
+            use std::io::Read;
+            fp_opt
+                .as_deref()
+                .and_then(|p| {
+                    let mut preview = Vec::new();
+                    std::fs::File::open(p)
+                        .ok()?
+                        .take(TEXT_PREVIEW_READ_BYTES * 4)
+                        .read_to_end(&mut preview)
+                        .ok()?;
+                    let mut text = String::from_utf8_lossy(&preview).into_owned();
+                    text.push_str("\n\n[文件较大，预览仅显示开头部分；完整文件已保存在学习资料库。]");
+                    Some(text)
+                })
+                .unwrap_or_else(|| source.content.clone())
+        } else {
+            fp_opt
+                .as_deref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .unwrap_or_else(|| source.content.clone())
+        };
         Ok(MaterialViewPayload {
             source: source.clone(),
             render_kind: "text".into(),
@@ -863,6 +1038,68 @@ mod upload_filename_tests {
         assert_eq!(name, &name.chars().filter(|c| !c.is_control()).collect::<String>());
         assert!(name.ends_with("_evil___CON_.txt"), "{name}");
         assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn staged_uploads_copy_large_files_without_parsing_optional_previews() {
+        let root = std::env::temp_dir().join(format!("jj_staged_upload_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let note = vault.create_notebook("大附件").unwrap();
+        let staging = root.join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let pdf = staging.join("huge.pdf");
+        let mut file = std::fs::File::create(&pdf).unwrap();
+        std::io::Write::write_all(&mut file, b"%PDF-1.7\n").unwrap();
+        file.set_len(UPLOAD_PREVIEW_MAX_BYTES + 64).unwrap();
+        drop(file);
+        let saved = vault
+            .save_uploaded_staged_file(&note.id, "huge.pdf", Some("application/pdf"), &pdf)
+            .unwrap();
+        assert_eq!(saved.kind, "pdf");
+        assert_eq!(saved.size_bytes, Some(UPLOAD_PREVIEW_MAX_BYTES + 64));
+        assert!(saved.content.contains("文件较大"));
+        let saved_path = saved.file_path.as_ref().unwrap();
+        assert_eq!(std::fs::metadata(saved_path).unwrap().len(), UPLOAD_PREVIEW_MAX_BYTES + 64);
+        assert_eq!(std::fs::read(saved_path).unwrap().get(..5), Some(&b"%PDF-"[..]));
+        assert!(pdf.exists(), "Vault copy must not move or mutate the cached staging file");
+        let preview_error = vault.load_material_view(&note.id, &saved).unwrap_err().to_string();
+        assert!(preview_error.contains("文件较大"), "{preview_error}");
+
+        let text = staging.join("huge.txt");
+        let mut file = std::fs::File::create(&text).unwrap();
+        std::io::Write::write_all(&mut file, b"hello\n").unwrap();
+        file.set_len(UPLOAD_PREVIEW_MAX_BYTES + 100).unwrap();
+        drop(file);
+        let saved = vault
+            .save_uploaded_staged_file(&note.id, "huge.txt", Some("text/plain"), &text)
+            .unwrap();
+        assert_eq!(saved.kind, "note");
+        assert_eq!(saved.content.chars().count(), 24_000);
+        assert!(saved.content.starts_with("hello\n"));
+        assert_eq!(saved.size_bytes, Some(UPLOAD_PREVIEW_MAX_BYTES + 100));
+        let text_view = vault.load_material_view(&note.id, &saved).unwrap();
+        assert_eq!(text_view.render_kind, "text");
+        assert!(text_view.sections[0].blocks[0].contains("预览仅显示开头部分"));
+
+        let small = staging.join("small.py");
+        std::fs::write(&small, b"print('ok')").unwrap();
+        let saved = vault
+            .save_uploaded_staged_file(&note.id, "small.py", Some("text/x-python"), &small)
+            .unwrap();
+        assert_eq!(saved.kind, "code");
+        assert_eq!(saved.content, "print('ok')");
+
+        let empty = staging.join("empty.bin");
+        std::fs::write(&empty, b"").unwrap();
+        let saved = vault
+            .save_uploaded_staged_file(&note.id, "empty.bin", None, &empty)
+            .unwrap();
+        assert_eq!(saved.size_bytes, Some(0));
+        assert_eq!(saved.kind, "file");
+        assert_eq!(std::fs::metadata(saved.file_path.as_ref().unwrap()).unwrap().len(), 0);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }
