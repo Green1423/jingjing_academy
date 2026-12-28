@@ -518,14 +518,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Checkout must run before download-artifact: actions/checkout cleans the
+      # workspace, which would otherwise delete the freshly downloaded dist/.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download complete bundle
         uses: actions/download-artifact@v4
         with:
           name: jingjing-academy-${{ github.sha }}
           path: dist
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
       - name: Resolve release version and tag
         id: release-meta
