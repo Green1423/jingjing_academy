@@ -2661,6 +2661,7 @@ async fn export_notebook_file(
 }
 
 mod attachment_upload;
+mod ipc_chunk;
 mod notebook_drop;
 
 /// Import a v4 ZIP bundle as a brand-new notebook. Deliberately no legacy

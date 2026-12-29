@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { streamFileChunks, FILE_STREAM_CHUNK_BYTES } from '../src/utils/fileChunks.ts';
+import {
+  buildIpcChunkPayload,
+  encodeChunkBase64,
+  FILE_STREAM_CHUNK_BYTES,
+  streamFileChunks,
+} from '../src/utils/fileChunks.ts';
 import { attachmentKind, ATTACHMENT_PREVIEW_MAX_BYTES } from '../src/utils/attachmentPolicy.ts';
 
 const read = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
@@ -50,7 +55,22 @@ test('huge attachments stay accepted; only optional in-memory previews are skipp
   assert.match(read('src-tauri/crates/kernel-vault/src/materials.rs'), /const UPLOAD_PREVIEW_MAX_BYTES: u64 = 16 \* 1024 \* 1024/);
 });
 
-test('large attachment uploads use ordered raw chunks instead of whole-file base64 JSON', () => {
+test('IPC chunk payload keeps raw ArrayBuffer on desktop and encodes bounded base64 on Android', () => {
+  // Exceed 64 KiB to prove slice encoding never overflows JS argument stack limits.
+  const bytes = Uint8Array.from({ length: 80 * 1024 + 3 }, (_, i) => (i * 37) & 0xff);
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+
+  const desktopPayload = buildIpcChunkPayload(buffer, false);
+  assert.equal(desktopPayload, buffer);
+
+  const androidPayload = buildIpcChunkPayload(buffer, true);
+  assert.ok(!(androidPayload instanceof ArrayBuffer) && typeof androidPayload.chunkBase64 === 'string');
+  assert.equal(androidPayload.chunkBase64, encodeChunkBase64(bytes));
+  const roundTrip = Uint8Array.from(Buffer.from(androidPayload.chunkBase64, 'base64'));
+  assert.deepEqual(roundTrip, bytes);
+});
+
+test('large attachment uploads stream bounded chunks across desktop raw IPC and Android postMessage IPC', () => {
   const api = read('src/api/kernel.ts');
   const start = api.indexOf('export async function saveUploadedStudyMaterialFromFile');
   assert.ok(start >= 0);
@@ -58,21 +78,31 @@ test('large attachment uploads use ordered raw chunks instead of whole-file base
   const upload = api.slice(start, end);
   assert.match(upload, /begin_attachment_upload/);
   assert.match(upload, /streamFileChunks\(file/);
-  assert.match(upload, /'write_attachment_upload', chunk/);
+  assert.match(upload, /'write_attachment_upload', buildIpcChunkPayload\(chunk\)/);
   assert.match(upload, /'x-attachment-id'/);
   assert.match(upload, /'x-attachment-offset'/);
   assert.match(upload, /finish_attachment_upload/);
   assert.match(upload, /finally/);
   assert.match(upload, /pending\.close\(\)/);
   assert.doesNotMatch(upload, /bytesBase64|readFileAsBase64/);
+  assert.match(api, /'write_notebook_drop', buildIpcChunkPayload\(chunk\)/);
   assert.match(read('src/store/actions/notebookActions.ts'), /saveUploadedStudyMaterialFromFile\(nbId, name, file\.type \|\| null, file\)/);
+
   const native = read('src-tauri/src/attachment_upload.rs');
   assert.match(native, /MAX_ATTACHMENT_CHUNK_BYTES: usize = 1024 \* 1024/);
-  assert.match(native, /InvokeBody::Raw/);
+  assert.match(native, /ipc_chunk::decode_ipc_chunk\(request\.body\(\), MAX_ATTACHMENT_CHUNK_BYTES, "附件"\)/);
   assert.match(native, /offset != upload\.written/);
   assert.match(native, /bytes\.len\(\) as u64 > upload\.size\.saturating_sub\(upload\.written\)/);
   assert.match(native, /save_uploaded_staged_study_material/);
-  assert.doesNotMatch(native, /base64::|bytes_base64|general_purpose::STANDARD/);
+
+  const drop = read('src-tauri/src/notebook_drop.rs');
+  assert.match(drop, /ipc_chunk::decode_ipc_chunk\(request\.body\(\), MAX_NOTEBOOK_DROP_CHUNK_BYTES, "笔记本"\)/);
+
+  const decoder = read('src-tauri/src/ipc_chunk.rs');
+  assert.match(decoder, /InvokeBody::Raw\(chunk\)/);
+  assert.match(decoder, /InvokeBody::Json\(value\)/);
+  assert.match(decoder, /"chunkBase64"/);
+  assert.match(decoder, /b64\.len\(\) > max_encoded_len/);
 });
 
 test('native staged upload streams to disk and bounds only optional preview reads', () => {

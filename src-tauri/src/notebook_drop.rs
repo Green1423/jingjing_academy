@@ -1,10 +1,12 @@
 //! HTML file drops expose a File, not a native path. Stage bounded IPC chunks
 //! under a WebView resource and hand the closed file to the normal ZIP reader.
-use super::{staging_file_path, StagedFileGuard};
+use super::{ipc_chunk, staging_file_path, StagedFileGuard};
 use std::fs::File;
 use std::io::Write;
 use std::sync::Mutex;
-use tauri::{ipc::{InvokeBody, Request}, Manager, ResourceId, Webview};
+use tauri::{ipc::Request, Manager, ResourceId, Webview};
+
+const MAX_NOTEBOOK_DROP_CHUNK_BYTES: usize = 1024 * 1024;
 
 struct Upload {
     // Close the handle before deleting the staging file on cancellation.
@@ -62,8 +64,7 @@ pub(super) async fn write_notebook_drop(webview: Webview, request: Request<'_>) 
     let id = header("x-drop-id")?.parse().map_err(|_| "无效的笔记本暂存标识")?;
     let offset = header("x-drop-offset")?.parse().map_err(|_| "无效的笔记本分块位置")?;
     let pending = webview.resources_table().get::<NotebookDrop>(id).map_err(|e| e.to_string())?;
-    let InvokeBody::Raw(chunk) = request.body() else { return Err("缺少笔记本分块".into()) };
-    let bytes = chunk.clone();
+    let bytes = ipc_chunk::decode_ipc_chunk(request.body(), MAX_NOTEBOOK_DROP_CHUNK_BYTES, "笔记本")?;
     tokio::task::spawn_blocking(move || pending.append(offset, &bytes))
         .await.map_err(|e| e.to_string())?
 }

@@ -1,12 +1,12 @@
 //! Large HTML file-picker attachments are streamed as bounded raw IPC chunks
 //! into a private per-WebView resource. Finishing hands the complete file to
 //! the Vault without ever materialising a multi-hundred-megabyte base64 string.
-use super::{staging_file_path, AppState, StagedFileGuard};
+use super::{ipc_chunk, staging_file_path, AppState, StagedFileGuard};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tauri::ipc::{InvokeBody, Request};
+use tauri::ipc::Request;
 use tauri::{Manager, ResourceId, State, Webview};
 
 /// Each raw IPC body is capped independently of the (unbounded) total file size.
@@ -118,8 +118,8 @@ pub(super) async fn begin_attachment_upload(
     Ok(webview.resources_table().add(pending))
 }
 
-/// Append one raw body chunk (ArrayBuffer from the WebView). The resource path
-/// avoids JSON/base64 inflation and holds only this chunk in memory.
+/// Append one bounded chunk (raw ArrayBuffer on desktop, per-chunk base64 JSON
+/// on Android postMessage IPC). Only this single chunk is ever held in memory.
 #[tauri::command]
 pub(super) async fn write_attachment_upload(
     webview: Webview,
@@ -138,10 +138,7 @@ pub(super) async fn write_attachment_upload(
         .resources_table()
         .get::<AttachmentUpload>(id)
         .map_err(|e| e.to_string())?;
-    let InvokeBody::Raw(chunk) = request.body() else {
-        return Err("缺少附件分块".into());
-    };
-    let bytes = chunk.clone();
+    let bytes = ipc_chunk::decode_ipc_chunk(request.body(), MAX_ATTACHMENT_CHUNK_BYTES, "附件")?;
     tokio::task::spawn_blocking(move || pending.append(offset, &bytes))
         .await
         .map_err(|e| format!("写入附件暂存任务失败：{e}"))?

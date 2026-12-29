@@ -3,7 +3,7 @@ import { attachmentKind } from '@/utils/attachmentPolicy';
 import type { PrefetchChatProjection, PrefetchRecord, PrefetchRegistration } from '@/types/prefetch';
 import { invoke, Channel, Resource } from '@tauri-apps/api/core';
 import { streamNotebookZip } from '@/utils/notebookDrop';
-import { streamFileChunks } from '@/utils/fileChunks';
+import { buildIpcChunkPayload, streamFileChunks } from '@/utils/fileChunks';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { retryWithBackoff } from '@/utils/retry';
 import { createTurnDelivery, nextLaunches } from './turnDelivery';
@@ -785,9 +785,9 @@ export async function saveUploadedStudyMaterial(
 }
 
 /**
- * Stream a large local attachment without materialising its base64 in JS.
- * Chunks travel as raw IPC bodies (not JSON) and are written in order by the
- * native resource; only that bounded chunk is ever held in memory at once.
+ * Stream a large local attachment without materialising a whole-file base64
+ * copy in JS. Chunks travel as raw IPC bodies on desktop and bounded per-chunk
+ * base64 JSON on Android postMessage IPC; only one chunk is held in memory.
  */
 export async function saveUploadedStudyMaterialFromFile(
   notebookId: string,
@@ -803,12 +803,14 @@ export async function saveUploadedStudyMaterialFromFile(
     size: file.size,
   }));
   try {
-    await streamFileChunks(file, (chunk, offset) => invoke<void>('write_attachment_upload', chunk, {
-      headers: {
-        'x-attachment-id': String(pending.rid),
-        'x-attachment-offset': String(offset),
-      },
-    }));
+    await streamFileChunks(file, (chunk, offset) =>
+      invoke<void>('write_attachment_upload', buildIpcChunkPayload(chunk), {
+        headers: {
+          'x-attachment-id': String(pending.rid),
+          'x-attachment-offset': String(offset),
+        },
+      }),
+    );
     return await invoke<NotebookSource>('finish_attachment_upload', { uploadId: pending.rid });
   } finally {
     await pending.close().catch(error => console.warn('释放附件暂存资源失败', error));
@@ -928,9 +930,11 @@ export async function importNotebookFromFile(file?: File): Promise<CanvasDocumen
   if (file) {
     const pending = new Resource(await invoke<number>('begin_notebook_drop', { size: file.size }));
     try {
-      await streamNotebookZip(file, (chunk, offset) => invoke<void>('write_notebook_drop', chunk, {
-        headers: { 'x-drop-id': String(pending.rid), 'x-drop-offset': String(offset) },
-      }));
+      await streamNotebookZip(file, (chunk, offset) =>
+        invoke<void>('write_notebook_drop', buildIpcChunkPayload(chunk), {
+          headers: { 'x-drop-id': String(pending.rid), 'x-drop-offset': String(offset) },
+        }),
+      );
       return await invoke<CanvasDocument>('import_notebook_file', { dropId: pending.rid });
     } finally {
       // Also releases a partial file if reading the drag source or writing a chunk failed.

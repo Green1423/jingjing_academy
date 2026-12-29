@@ -79,8 +79,8 @@ export async function saveLocalAttachment(notebookId: string, att: ComposerAttac
   }
   if (original) {
     const mime = original && att.kind === 'image' ? original.type : att.mediaType;
-    // Desktop and Android both stream the original File in bounded raw IPC
-    // chunks; no base64 copy of a large file is ever created in the WebView.
+    // Desktop streams raw IPC chunks and Android streams bounded per-chunk
+    // base64 JSON over postMessage; no whole-file base64 copy is ever built.
     return api.saveUploadedStudyMaterialFromFile(notebookId, att.name, mime || null, original);
   }
   const bytes = att.base64Data;
