@@ -241,3 +241,123 @@ export function timelineToolRowIds(
   }
   return ids;
 }
+
+/** Reasoning and tool entries are folded together as one "process" segment. */
+export type ProcessEntry = Extract<MessageTimelineEntry, { kind: 'reasoning' | 'tool' }>;
+
+export type AssistantDisplaySegment =
+  | { kind: 'process'; entries: ProcessEntry[]; start: number }
+  | { kind: 'text'; entry: Extract<MessageTimelineEntry, { kind: 'text' }>; index: number }
+  | { kind: 'failure'; entry: Extract<MessageTimelineEntry, { kind: 'failure' }>; index: number }
+  | { kind: 'system'; entry: Extract<MessageTimelineEntry, { kind: 'system' }>; index: number };
+
+/**
+ * Group contiguous reasoning/tool entries into one foldable process segment.
+ * Text, system notices and failure notices stay visible and break the run.
+ */
+export function groupAssistantTimeline(
+  entries: readonly MessageTimelineEntry[],
+): AssistantDisplaySegment[] {
+  const segments: AssistantDisplaySegment[] = [];
+  let current: ProcessEntry[] | null = null;
+  let start = 0;
+  const flush = () => {
+    if (current?.length) segments.push({ kind: 'process', entries: current, start });
+    current = null;
+  };
+  entries.forEach((entry, index) => {
+    if (entry.kind === 'reasoning' || entry.kind === 'tool') {
+      if (!current) {
+        current = [];
+        start = index;
+      }
+      current.push(entry);
+      return;
+    }
+    flush();
+    if (entry.kind === 'text') segments.push({ kind: 'text', entry, index });
+    else if (entry.kind === 'failure') segments.push({ kind: 'failure', entry, index });
+    else segments.push({ kind: 'system', entry, index });
+  });
+  flush();
+  return segments;
+}
+
+export interface ProcessSummary {
+  reasoningCount: number;
+  reasoningChars: number;
+  toolCount: number;
+  failedCount: number;
+  pendingToolCount: number;
+  pendingToolName?: string;
+}
+
+export function summarizeProcess(entries: readonly ProcessEntry[]): ProcessSummary {
+  const summary: ProcessSummary = {
+    reasoningCount: 0,
+    reasoningChars: 0,
+    toolCount: 0,
+    failedCount: 0,
+    pendingToolCount: 0,
+  };
+  for (const entry of entries) {
+    if (entry.kind === 'reasoning') {
+      summary.reasoningCount += 1;
+      summary.reasoningChars += entry.text.length;
+    } else {
+      summary.toolCount += 1;
+      if (entry.pending) {
+        summary.pendingToolCount += 1;
+        summary.pendingToolName = entry.toolName;
+      } else if (entry.isError) {
+        summary.failedCount += 1;
+      }
+    }
+  }
+  return summary;
+}
+
+export type StandaloneToolItem = {
+  id: string;
+  role: string;
+  toolName?: string;
+  text: string;
+  isError?: boolean;
+  createdAt?: string;
+};
+
+export type ChatDisplaySegment<T> =
+  | { kind: 'item'; item: T; index: number }
+  | { kind: 'tool-group'; items: T[]; start: number };
+
+/**
+ * Legacy standalone `role: 'tool'` rows (not represented in an assistant
+ * timeline) are grouped into runs so they can be folded together.
+ */
+export function groupStandaloneToolItems<T extends StandaloneToolItem>(
+  items: readonly T[],
+  hiddenToolIds: ReadonlySet<string> = new Set(),
+): ChatDisplaySegment<T>[] {
+  const segments: ChatDisplaySegment<T>[] = [];
+  let current: T[] | null = null;
+  let start = 0;
+  const flush = () => {
+    if (current?.length) segments.push({ kind: 'tool-group', items: current, start });
+    current = null;
+  };
+  items.forEach((item, index) => {
+    if (item.role === 'tool') {
+      if (hiddenToolIds.has(item.id)) return;
+      if (!current) {
+        current = [];
+        start = index;
+      }
+      current.push(item);
+      return;
+    }
+    flush();
+    segments.push({ kind: 'item', item, index });
+  });
+  flush();
+  return segments;
+}

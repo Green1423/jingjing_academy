@@ -13,7 +13,8 @@ import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
-import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton, PrefillLabel } from '@/components/ChatRecordParts';
+import { AssistantTimeline, ChatEmptyState, ChatToolGroup, MessageRetryButton, PrefillLabel } from '@/components/ChatRecordParts';
+import { groupStandaloneToolItems } from '@/utils/messageTimeline';
 import { useSessionChat } from '@/hooks/useSessionChat';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
@@ -113,18 +114,12 @@ function DrawerContent({ input, setInput, panelProps }: {
           className="h-full overflow-y-auto scroll-pb-14 px-3.5 py-3 space-y-3"
         >
         {!displayedItems.length && <ChatEmptyState mode={emptyMode} step={activeStepIndex} />}
-        {displayedItems.map((item) => {
-          if (item.role === 'tool') {
-            if (timelineRowIds.has(item.id)) return null;
-            return (
-              <ChatToolRow
-                key={item.id}
-                toolName={item.toolName ?? 'tool'}
-                text={item.text}
-                isError={item.isError}
-              />
-            );
+        {groupStandaloneToolItems(displayedItems, timelineRowIds).map((segment) => {
+          if (segment.kind === 'tool-group') {
+            return <ChatToolGroup key={'tool-group:' + segment.start} items={segment.items} />;
           }
+          const item = segment.item;
+          if (item.role === 'tool') return null;
 
           if (item.role === 'user') {
             return (

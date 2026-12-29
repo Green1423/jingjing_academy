@@ -8,11 +8,11 @@ import {
 } from 'lucide-react';
 import type { ConciergeSession } from '@/types/models';
 import { InlineMath } from '@/components/MathMarkdown';
-import { AssistantTimeline, ChatToolRow } from '@/components/ChatRecordParts';
+import { AssistantTimeline, ChatToolGroup } from '@/components/ChatRecordParts';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { AskUserCard } from '@/components/AskUserCard';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
-import { timelineToolRowIds } from '@/utils/messageTimeline';
+import { groupStandaloneToolItems, timelineToolRowIds } from '@/utils/messageTimeline';
 
 interface ConciergeThreadProps {
   threadRef: Ref<HTMLDivElement>;
@@ -83,11 +83,12 @@ export function ConciergeThread({
 
       {/* Concierge Conversation Messages */}
       <div className="max-w-3xl mx-auto space-y-4">
-        {concierge.messages.map((m) => {
-          if (m.role === 'tool') {
-            if (timelineRowIds.has(m.id)) return null;
-            return <ChatToolRow key={m.id} toolName={m.toolName ?? 'tool'} text={m.text} isError={m.isError} />;
+        {groupStandaloneToolItems(concierge.messages, timelineRowIds).map((segment) => {
+          if (segment.kind === 'tool-group') {
+            return <ChatToolGroup key={'tool-group:' + segment.start} items={segment.items} />;
           }
+          const m = segment.item;
+          if (m.role === 'tool') return null;
           if (m.role === 'user') {
             return (
               <div key={m.id} className="flex justify-end" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
