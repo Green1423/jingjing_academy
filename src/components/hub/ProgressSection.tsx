@@ -7,7 +7,6 @@ import { summarizeProgress } from '@/utils/progress';
 
 interface ProgressSectionProps {
   topics: TopicProgress[] | undefined;
-  teachingRequirements?: string | null;
   conciergeRunning: boolean;
   onInitialize: () => void;
   onStartTopic: (topic: TopicProgress) => void;
@@ -16,7 +15,6 @@ interface ProgressSectionProps {
 /** "你的进度": empty-state CTA, donut chart, topic bars and legend. */
 export function ProgressSection({
   topics,
-  teachingRequirements,
   conciergeRunning,
   onInitialize,
   onStartTopic,
@@ -172,7 +170,6 @@ export function ProgressSection({
                     : topic.status === 'needs-work'
                       ? 'bg-[var(--md-sys-color-error)]'
                       : 'bg-[var(--md-sys-color-outline)]';
-                const topicReq = topic.teachingRequirements?.trim();
                 return (
                   <button
                     key={topic.id}
@@ -197,30 +194,14 @@ export function ProgressSection({
                         className={`jj-progress-fill h-full w-full rounded-full ${barColor}`}
                       />
                     </div>
-                    <div className="flex items-start gap-2 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] min-w-0">
-                      <span className="tabular-nums shrink-0">
-                        {topic.completed} / {topic.total}
-                      </span>
-                      {topicReq && (
-                        <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
-                          · 教学需求：{topicReq}
-                        </span>
-                      )}
+                    <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
+                      {topic.completed} / {topic.total}
                     </div>
                   </button>
                 );
               })}
             </div>
           </div>
-
-          {teachingRequirements?.trim() && (
-            <div
-              className="rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] px-3.5 py-2.5 text-jj-11-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap wrap-anywhere"
-            >
-              <span className="font-medium text-[var(--md-sys-color-on-surface)]">教务处教学需求：</span>
-              <span>{teachingRequirements.trim()}</span>
-            </div>
-          )}
 
           {/* Legend */}
           <div className="flex items-center justify-center gap-5 pt-1 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">

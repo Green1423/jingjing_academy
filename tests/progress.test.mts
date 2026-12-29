@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { buildTopicLaunchPrompt, summarizeProgress } from '../src/utils/progress.ts';
+import {
+  mergeOverviewFromTurn,
+  snapshotOverviewMergeBase,
+} from '../src/utils/overviewMerge.ts';
 import fs from 'node:fs';
 
 test('overall progress counts completed work even when topic status is needs-work', () => {
@@ -115,4 +119,78 @@ test('buildTopicLaunchPrompt appends notebook-wide and per-topic teaching requir
     'utf8',
   );
   assert.match(ctx, /buildTopicLaunchPrompt\(/);
+
+  // Hub Progress card keeps the UI clean: teachingRequirements are appended to launch prompts
+  // and never displayed inside ProgressSection.
+  const progressCard = fs.readFileSync(
+    new URL('../src/components/hub/ProgressSection.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(progressCard, /teachingRequirements/);
+  assert.doesNotMatch(progressCard, /教务处教学需求/);
+  assert.doesNotMatch(progressCard, /教学需求/);
+});
+
+test('mergeOverviewFromTurn preserves concurrent topic additions/edits and teachingRequirements across overlapping turns', () => {
+  const baseDoc = {
+    title: 'C++ 程序设计',
+    teachingRequirements: null as string | null,
+    topics: [
+      { id: 'topic-1', title: '第1~2章', completed: 0, total: 8, status: 'not-started' as const },
+      { id: 'topic-2', title: '第3章', completed: 0, total: 7, status: 'not-started' as const },
+      { id: 'topic-3', title: '第4章', completed: 0, total: 6, status: 'not-started' as const },
+      { id: 'topic-4', title: '第5章', completed: 0, total: 6, status: 'not-started' as const },
+      { id: 'topic-5', title: '第6章', completed: 0, total: 6, status: 'not-started' as const },
+    ],
+    focusLessons: [],
+    schedules: [],
+  };
+  const base = snapshotOverviewMergeBase(baseDoc);
+
+  // Live store concurrently received 教务处's teachingRequirements + a new chapter 7.
+  const liveDoc = {
+    ...baseDoc,
+    teachingRequirements: '以第1~6章课件为准',
+    topics: [
+      ...baseDoc.topics,
+      { id: 'topic-6', title: '第7章', completed: 0, total: 5, status: 'not-started' as const },
+    ],
+  };
+
+  // System Concierge started from `base` and only updated topic-2 & topic-3 (still has null teachingRequirements and topics 1..5).
+  const incoming = {
+    ...baseDoc,
+    topics: baseDoc.topics.map((t) =>
+      t.id === 'topic-2'
+        ? { ...t, completed: 6, status: 'needs-work' as const }
+        : t.id === 'topic-3'
+          ? { ...t, completed: 5, status: 'needs-work' as const }
+          : t,
+    ),
+  };
+
+  const { overview, nextBase } = mergeOverviewFromTurn(base, liveDoc, incoming);
+  assert.equal(overview.teachingRequirements, '以第1~6章课件为准');
+  assert.deepEqual(
+    overview.topics.map((t) => [t.id, t.completed]),
+    [
+      ['topic-1', 0],
+      ['topic-2', 6],
+      ['topic-3', 5],
+      ['topic-4', 0],
+      ['topic-5', 0],
+      ['topic-6', 0],
+    ],
+  );
+
+  // A second canvas-mutated event in the same turn (e.g. schedule update) keeps concurrent live edits intact.
+  const second = mergeOverviewFromTurn(nextBase, overview, incoming);
+  assert.equal(second.overview.topics.length, 6);
+  assert.equal(second.overview.teachingRequirements, '以第1~6章课件为准');
+
+  const conciergeActions = fs.readFileSync(
+    new URL('../src/store/actions/conciergeActions.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(conciergeActions, /mergeOverviewFromTurn\(/);
 });

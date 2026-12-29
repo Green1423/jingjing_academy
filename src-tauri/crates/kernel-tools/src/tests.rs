@@ -543,6 +543,135 @@
     }
 
     #[tokio::test]
+    async fn notebook_update_overview_merges_topics_by_default_and_never_swallows_omitted_chapters() {
+        let tmp = std::env::temp_dir().join(format!("jj_overview_merge_{}", uuid::Uuid::new_v4()));
+        let ctx = crate::test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+
+        // Seed 5 chapters (total = 8 + 7 + 6 + 6 + 6 = 33).
+        let seed = r#"{
+            "topics": [
+                {"title": "第1~2章：C++程序概述、数据类型与表达式", "completed": 0, "total": 8, "status": "not-started"},
+                {"title": "第3章：基本控制结构", "completed": 0, "total": 7, "status": "not-started"},
+                {"title": "第4章：数组及自定义类型（结构体/枚举/共用体）", "completed": 0, "total": 6, "status": "not-started"},
+                {"title": "第5章：函数（参数传递、递归、作用域、宏）", "completed": 0, "total": 6, "status": "not-started"},
+                {"title": "第6章：指针与引用（含 new/delete 与指针数组）", "completed": 0, "total": 6, "status": "not-started"}
+            ]
+        }"#;
+        assert!(!engine.execute_one("tc-seed", "notebook_update_overview", seed, &ctx).await.is_error);
+
+        // 1. Partial progress sync without ids updates only chapters 3 & 4 and preserves chapters 1~2, 5, 6.
+        let partial = r#"{
+            "topics": [
+                {"title": "第3章：基本控制结构", "completed": 6, "total": 7, "status": "needs-work"},
+                {"title": "第4章：数组及自定义类型（结构体/枚举/共用体）", "completed": 5, "total": 6, "status": "needs-work"}
+            ]
+        }"#;
+        assert!(!engine.execute_one("tc-partial", "notebook_update_overview", partial, &ctx).await.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.topics.len(), 5);
+            assert_eq!(d.topics[1].id, "topic-2");
+            assert_eq!(d.topics[1].completed, 6);
+            assert_eq!(d.topics[2].id, "topic-3");
+            assert_eq!(d.topics[2].completed, 5);
+            assert_eq!(d.topics[3].id, "topic-4");
+            assert_eq!(d.topics[3].title, "第5章：函数（参数传递、递归、作用域、宏）");
+            assert_eq!(d.topics[4].id, "topic-5");
+        }
+
+        // 2. Model accidentally omits chapter 5 and misnumbers chapter 6 as positional `topic-4`:
+        //    chapter 5 MUST survive and chapter 6 MUST update its real `topic-5` slot without duplicates.
+        let skipped_ch5 = r#"{
+            "topics": [
+                {"id": "topic-1", "title": "第1~2章：C++程序概述、数据类型与表达式", "completed": 0, "total": 8, "status": "not-started"},
+                {"id": "topic-2", "title": "第3章：基本控制结构", "completed": 6, "total": 7, "status": "needs-work"},
+                {"id": "topic-3", "title": "第4章：数组及自定义类型（结构体/枚举/共用体）", "completed": 5, "total": 6, "status": "needs-work"},
+                {"id": "topic-4", "title": "第6章：指针与引用（含 new/delete 与指针数组）", "completed": 1, "total": 6, "status": "needs-work"}
+            ]
+        }"#;
+        assert!(!engine.execute_one("tc-skip", "notebook_update_overview", skipped_ch5, &ctx).await.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.topics.len(), 5);
+            assert_eq!(d.topics[3].id, "topic-4");
+            assert_eq!(d.topics[3].title, "第5章：函数（参数传递、递归、作用域、宏）");
+            assert_eq!(d.topics[3].completed, 0);
+            assert_eq!(d.topics[4].id, "topic-5");
+            assert_eq!(d.topics[4].completed, 1);
+        }
+
+        // 3. Shortened base title with misnumbered positional id `topic-4` still matches `topic-5`.
+        let shortened = r#"{
+            "topics": [
+                {"id": "topic-4", "title": "第6章：指针与引用", "completed": 2, "status": "needs-work"}
+            ]
+        }"#;
+        assert!(!engine.execute_one("tc-short", "notebook_update_overview", shortened, &ctx).await.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.topics.len(), 5);
+            assert_eq!(d.topics[3].title, "第5章：函数（参数传递、递归、作用域、宏）");
+            assert_eq!(d.topics[4].id, "topic-5");
+            assert_eq!(d.topics[4].completed, 2);
+            assert_eq!(d.topics[4].total, 6);
+        }
+
+        // 4. Updating only teachingRequirements preserves completed/total/status.
+        let req_only = r#"{
+            "topics": [
+                {"id": "topic-2", "title": "第3章：基本控制结构", "teachingRequirements": "重点练循环跟踪与跳出边界"}
+            ]
+        }"#;
+        assert!(!engine.execute_one("tc-req", "notebook_update_overview", req_only, &ctx).await.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.topics[1].completed, 6);
+            assert_eq!(d.topics[1].total, 7);
+            assert_eq!(d.topics[1].status, "needs-work");
+            assert_eq!(d.topics[1].teaching_requirements.as_deref(), Some("重点练循环跟踪与跳出边界"));
+        }
+
+        // 5. Adding a new topic allocates a non-colliding id, and empty topics[] without replaceTopics does not wipe.
+        assert!(!engine.execute_one("tc-add", "notebook_update_overview", r#"{"topics":[{"title":"第7章：文件与流","total":4}]}"#, &ctx).await.is_error);
+        assert!(!engine.execute_one("tc-empty", "notebook_update_overview", r#"{"topics":[]}"#, &ctx).await.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.topics.len(), 6);
+            assert_eq!(d.topics[5].id, "topic-6");
+            assert_eq!(d.topics[5].title, "第7章：文件与流");
+        }
+
+        // 6. Legitimate rename by id updates in place; removeTopicIds removes only the specified id.
+        assert!(!engine.execute_one("tc-rename", "notebook_update_overview", r#"{"topics":[{"id":"topic-4","title":"第5章：函数与递归专题"}]}"#, &ctx).await.is_error);
+        assert!(!engine.execute_one("tc-remove", "notebook_update_overview", r#"{"removeTopicIds":["topic-6"]}"#, &ctx).await.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.topics.len(), 5);
+            assert_eq!(d.topics[3].id, "topic-4");
+            assert_eq!(d.topics[3].title, "第5章：函数与递归专题");
+        }
+
+        // 7. Explicit replaceTopics: true replaces the whole syllabus while preserving matched requirements if omitted.
+        let replace = r#"{
+            "replaceTopics": true,
+            "topics": [
+                {"id": "topic-2", "title": "第3章：基本控制结构", "completed": 7, "total": 7, "status": "strong"}
+            ]
+        }"#;
+        assert!(!engine.execute_one("tc-replace", "notebook_update_overview", replace, &ctx).await.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.topics.len(), 1);
+            assert_eq!(d.topics[0].id, "topic-2");
+            assert_eq!(d.topics[0].completed, 7);
+            assert_eq!(d.topics[0].teaching_requirements.as_deref(), Some("重点练循环跟踪与跳出边界"));
+        }
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
     async fn slide_create_deck_preserves_exact_coordinates_without_auto_layout() {
         let tmp = std::env::temp_dir().join(format!("jj_slide_test_{}", uuid::Uuid::new_v4()));
         let vault = VaultStore::new(tmp.clone()).unwrap();

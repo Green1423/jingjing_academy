@@ -30,6 +30,10 @@ import type { StoreActionContext } from '../actionContext';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
 import { mergeIncomingSessions } from '@/utils/conciergeSessionMerge';
 import {
+  mergeOverviewFromTurn,
+  snapshotOverviewMergeBase,
+} from '@/utils/overviewMerge';
+import {
   coalesceQueuedSystemSyncs,
   type QueuedSystemSyncItem,
 } from '@/utils/lessonCompletionSync';
@@ -408,6 +412,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       const [saved] = await Promise.all([userSaved, api.flushDocumentSaves()]);
       if (!claim() || stopped) return;
       if (!saved) throw new Error('管家消息保存失败，未启动本轮，请重试');
+      let turnOverviewBase =
+        get().doc.id === originNotebookId ? snapshotOverviewMergeBase(get().doc) : null;
       await api.runConciergeTurn(
         trimmed,
         (ev: RuntimeEvent) => {
@@ -430,7 +436,11 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               const incoming = ev.effect.document;
               set((s) => {
                 if (s.doc.id !== originNotebookId) return {};
-                const nextTitle = incoming.title || s.doc.title;
+                const merged = turnOverviewBase
+                  ? mergeOverviewFromTurn(turnOverviewBase, s.doc, incoming)
+                  : null;
+                if (merged) turnOverviewBase = merged.nextBase;
+                const nextTitle = (merged ? merged.overview.title : incoming.title) || s.doc.title;
                 return {
                   ...(s.notebooks
                     ? {
@@ -442,10 +452,16 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                   doc: {
                     ...s.doc,
                     title: nextTitle,
-                    topics: incoming.topics ?? s.doc.topics,
-                    teachingRequirements: incoming.teachingRequirements ?? null,
-                    focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
-                    schedules: incoming.schedules ?? s.doc.schedules,
+                    topics: merged ? merged.overview.topics : (incoming.topics ?? s.doc.topics),
+                    teachingRequirements: merged
+                      ? merged.overview.teachingRequirements
+                      : (incoming.teachingRequirements ?? null),
+                    focusLessons: merged
+                      ? merged.overview.focusLessons
+                      : (incoming.focusLessons ?? s.doc.focusLessons),
+                    schedules: merged
+                      ? merged.overview.schedules
+                      : (incoming.schedules ?? s.doc.schedules),
                     examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
                     sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions, initialIds),
                     revision: Math.max(s.doc.revision, incoming.revision),
@@ -762,6 +778,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         await api.flushDocumentSaves();
         if (stopped || get().doc.id !== originNotebookId) return;
       }
+      let turnOverviewBase =
+        get().doc.id === originNotebookId ? snapshotOverviewMergeBase(get().doc) : null;
       await api.runConciergeTurn(
         summaryWithSource,
         (ev: RuntimeEvent) => {
@@ -783,7 +801,11 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             const incoming = ev.effect.document;
             set((s) => {
               if (s.doc.id !== originNotebookId) return {};
-              const nextTitle = incoming.title || s.doc.title;
+              const merged = turnOverviewBase
+                ? mergeOverviewFromTurn(turnOverviewBase, s.doc, incoming)
+                : null;
+              if (merged) turnOverviewBase = merged.nextBase;
+              const nextTitle = (merged ? merged.overview.title : incoming.title) || s.doc.title;
               return {
                 ...(s.notebooks
                   ? {
@@ -795,10 +817,16 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 doc: {
                   ...s.doc,
                   title: nextTitle,
-                  topics: incoming.topics ?? s.doc.topics,
-                  teachingRequirements: incoming.teachingRequirements ?? null,
-                  focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
-                  schedules: incoming.schedules ?? s.doc.schedules,
+                  topics: merged ? merged.overview.topics : (incoming.topics ?? s.doc.topics),
+                  teachingRequirements: merged
+                    ? merged.overview.teachingRequirements
+                    : (incoming.teachingRequirements ?? null),
+                  focusLessons: merged
+                    ? merged.overview.focusLessons
+                    : (incoming.focusLessons ?? s.doc.focusLessons),
+                  schedules: merged
+                    ? merged.overview.schedules
+                    : (incoming.schedules ?? s.doc.schedules),
                   examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
                   sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions, initialIds),
                   revision: Math.max(s.doc.revision, incoming.revision),

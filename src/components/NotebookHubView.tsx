@@ -255,7 +255,6 @@ export const NotebookHubView: React.FC = () => {
           {/* "你的进度" Section */}
           <ProgressSection
             topics={docTopics}
-            teachingRequirements={docTeachingRequirements}
             conciergeRunning={conciergeRunning}
             onInitialize={handleInitializeHub}
             onStartTopic={(topic) =>

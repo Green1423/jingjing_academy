@@ -44,10 +44,10 @@ test('beta.2 mode tools and background math tools are wired to runtime roles and
   assert.match(feedback, /is_some_and\(\|id\| !id\.trim\(\)\.is_empty\(\)\)/);
 });
 
-test('2.2.0-beta.9 version is synchronized across frontend and Tauri metadata', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '2.2.0-beta.9');
-  assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, '2.2.0-beta.9');
-  assert.match(read('src-tauri/Cargo.toml'), /version = "2\.2\.0-beta\.9"/);
-  assert.match(read('src/constants/version.ts'), /2\.2\.0-beta\.9/);
-  assert.match(read('src-tauri/tauri.conf.json'), /"versionCode": 2200900/);
+test('2.2.0-beta.10 version is synchronized across frontend and Tauri metadata', () => {
+  assert.equal(JSON.parse(read('package.json')).version, '2.2.0-beta.10');
+  assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, '2.2.0-beta.10');
+  assert.match(read('src-tauri/Cargo.toml'), /version = "2\.2\.0-beta\.10"/);
+  assert.match(read('src/constants/version.ts'), /2\.2\.0-beta\.10/);
+  assert.match(read('src-tauri/tauri.conf.json'), /"versionCode": 2201000/);
 });

@@ -5,8 +5,135 @@ use crate::args::req_str;
 use chrono::Utc;
 use kernel_vault::*;
 use serde_json::Value;
+use std::collections::HashSet;
 
 use uuid::Uuid;
+
+fn normalize_topic_title(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|ch| match ch {
+            '：' => ':',
+            '（' => '(',
+            '）' => ')',
+            '，' => ',',
+            '、' => ',',
+            '～' => '~',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+fn base_topic_title(norm: &str) -> &str {
+    norm.split('(').next().unwrap_or(norm)
+}
+
+fn next_unique_topic_id(used_ids: &HashSet<String>) -> String {
+    let mut n = 1usize;
+    loop {
+        let candidate = format!("topic-{n}");
+        if !used_ids.contains(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+fn resolve_existing_topic_index(
+    topics: &[TopicProgress],
+    explicit_id: Option<&str>,
+    norm_title: Option<&str>,
+    incoming_norm_titles: &HashSet<String>,
+) -> Option<usize> {
+    if let (Some(eid), Some(nt)) = (explicit_id, norm_title) {
+        if let Some(idx) = topics
+            .iter()
+            .position(|t| t.id == eid && normalize_topic_title(&t.title) == nt)
+        {
+            return Some(idx);
+        }
+    }
+    if let Some(nt) = norm_title {
+        if let Some(idx) = topics
+            .iter()
+            .position(|t| normalize_topic_title(&t.title) == nt)
+        {
+            return Some(idx);
+        }
+    }
+    if let Some(nt) = norm_title {
+        let incoming_base = base_topic_title(nt);
+        if incoming_base.chars().count() >= 3 {
+            let mut matches = topics.iter().enumerate().filter(|(_, t)| {
+                let existing_norm = normalize_topic_title(&t.title);
+                base_topic_title(&existing_norm) == incoming_base
+            });
+            if let (Some((idx, _)), None) = (matches.next(), matches.next()) {
+                return Some(idx);
+            }
+        }
+    }
+    if let Some(eid) = explicit_id {
+        if let Some(idx) = topics.iter().position(|t| t.id == eid) {
+            let existing_norm = normalize_topic_title(&topics[idx].title);
+            if norm_title.is_none() || !incoming_norm_titles.contains(&existing_norm) {
+                return Some(idx);
+            }
+        }
+    }
+    None
+}
+
+fn build_topic_from_item(
+    item: &Value,
+    existing: Option<&TopicProgress>,
+    id: String,
+    title: String,
+) -> TopicProgress {
+    let total = item
+        .get("total")
+        .and_then(|v| v.as_u64())
+        .map(|v| v.max(1) as u32)
+        .unwrap_or_else(|| existing.map(|e| e.total.max(1)).unwrap_or(3));
+    let completed = item
+        .get("completed")
+        .and_then(|v| v.as_u64())
+        .map(|v| v.min(total as u64) as u32)
+        .unwrap_or_else(|| existing.map(|e| e.completed.min(total)).unwrap_or(0));
+    let status = item
+        .get("status")
+        .and_then(|v| v.as_str())
+        .filter(|s| matches!(*s, "strong" | "needs-work" | "not-started"))
+        .map(String::from)
+        .unwrap_or_else(|| {
+            existing
+                .map(|e| e.status.clone())
+                .unwrap_or_else(|| "not-started".to_string())
+        });
+    // Explicit `teachingRequirements` updates or clears (empty/null); omitting it
+    // preserves the existing module's teaching requirements across progress syncs.
+    let teaching_requirements = if item
+        .as_object()
+        .is_some_and(|obj| obj.contains_key("teachingRequirements"))
+    {
+        item.get("teachingRequirements")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    } else {
+        existing.and_then(|e| e.teaching_requirements.clone())
+    };
+    TopicProgress {
+        id,
+        title,
+        completed,
+        total,
+        status,
+        teaching_requirements,
+    }
+}
 
 pub(super) async fn update_overview(
     args: &Value,
@@ -42,55 +169,137 @@ pub(super) async fn update_overview(
             .filter(|s| !s.is_empty())
             .map(String::from);
     }
-    if let Some(arr) = args.get("topics").and_then(|v| v.as_array()) {
+    let replace_topics = args
+        .get("replaceTopics")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let remove_topic_ids: Vec<String> = args
+        .get("removeTopicIds")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let incoming_topics = args.get("topics").and_then(|v| v.as_array());
+    if incoming_topics.is_some() || !remove_topic_ids.is_empty() {
         let existing_topics = doc.topics.clone();
-        let mut parsed = Vec::new();
-        for (idx, item) in arr.iter().enumerate() {
-            let Some(title) = item.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let explicit_id = item.get("id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
-            let id = explicit_id
-                .map(String::from)
-                .unwrap_or_else(|| format!("topic-{}", idx + 1));
-            let total = item.get("total").and_then(|v| v.as_u64()).unwrap_or(3).max(1) as u32;
-            let completed = item.get("completed").and_then(|v| v.as_u64()).unwrap_or(0).min(total as u64) as u32;
-            let status = item
-                .get("status")
-                .and_then(|v| v.as_str())
-                .filter(|s| matches!(*s, "strong" | "needs-work" | "not-started"))
-                .unwrap_or("not-started")
-                .to_string();
-            // Explicit `teachingRequirements` updates or clears (empty/null); omitting it
-            // preserves the existing module's teaching requirements across progress syncs.
-            let teaching_requirements = if item
-                .as_object()
-                .is_some_and(|obj| obj.contains_key("teachingRequirements"))
-            {
-                item.get("teachingRequirements")
+        let incoming_norm_titles: HashSet<String> = incoming_topics
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        item.get("title")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(normalize_topic_title)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut next_topics = if replace_topics && incoming_topics.is_some() {
+            let arr = incoming_topics.unwrap();
+            let mut parsed = Vec::with_capacity(arr.len());
+            let mut used_ids: HashSet<String> = HashSet::new();
+            for item in arr {
+                let explicit_id = item
+                    .get("id")
                     .and_then(|v| v.as_str())
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| !s.is_empty());
+                let raw_title = item
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let norm_title = raw_title.map(normalize_topic_title);
+                let matched = resolve_existing_topic_index(
+                    &existing_topics,
+                    explicit_id,
+                    norm_title.as_deref(),
+                    &incoming_norm_titles,
+                )
+                .map(|idx| &existing_topics[idx]);
+                let Some(title) = raw_title
                     .map(String::from)
-            } else {
-                existing_topics
-                    .iter()
-                    .find(|existing| {
-                        explicit_id.is_some_and(|eid| existing.id == eid)
-                            || existing.title == title
+                    .or_else(|| matched.map(|e| e.title.clone()))
+                else {
+                    continue;
+                };
+                let id = explicit_id
+                    .filter(|eid| !used_ids.contains(*eid))
+                    .map(String::from)
+                    .or_else(|| {
+                        matched
+                            .map(|e| e.id.as_str())
+                            .filter(|eid| !used_ids.contains(*eid))
+                            .map(String::from)
                     })
-                    .and_then(|existing| existing.teaching_requirements.clone())
-            };
-            parsed.push(TopicProgress {
-                id,
-                title: title.to_string(),
-                completed,
-                total,
-                status,
-                teaching_requirements,
+                    .unwrap_or_else(|| next_unique_topic_id(&used_ids));
+                used_ids.insert(id.clone());
+                parsed.push(build_topic_from_item(item, matched, id, title));
+            }
+            parsed
+        } else {
+            // Default incremental merge/upsert: omitted existing topics stay intact so a
+            // partial progress sync or LLM copy omission never swallows existing chapters.
+            let mut merged = existing_topics;
+            let mut used_ids: HashSet<String> = merged.iter().map(|t| t.id.clone()).collect();
+            if let Some(arr) = incoming_topics {
+                for item in arr {
+                    let explicit_id = item
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let raw_title = item
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let norm_title = raw_title.map(normalize_topic_title);
+                    if let Some(idx) = resolve_existing_topic_index(
+                        &merged,
+                        explicit_id,
+                        norm_title.as_deref(),
+                        &incoming_norm_titles,
+                    ) {
+                        let existing = merged[idx].clone();
+                        let title = raw_title
+                            .map(String::from)
+                            .unwrap_or_else(|| existing.title.clone());
+                        merged[idx] = build_topic_from_item(
+                            item,
+                            Some(&existing),
+                            existing.id.clone(),
+                            title,
+                        );
+                    } else if let Some(title) = raw_title {
+                        let id = explicit_id
+                            .filter(|eid| !used_ids.contains(*eid))
+                            .map(String::from)
+                            .unwrap_or_else(|| next_unique_topic_id(&used_ids));
+                        used_ids.insert(id.clone());
+                        merged.push(build_topic_from_item(item, None, id, title.to_string()));
+                    }
+                }
+            }
+            merged
+        };
+
+        if !remove_topic_ids.is_empty() {
+            let remove_norms: HashSet<String> = remove_topic_ids
+                .iter()
+                .map(|r| normalize_topic_title(r))
+                .collect();
+            next_topics.retain(|topic| {
+                !remove_topic_ids.iter().any(|rid| rid == &topic.id)
+                    && !remove_norms.contains(&normalize_topic_title(&topic.title))
             });
         }
-        doc.topics = parsed;
+        doc.topics = next_topics;
     }
     if let Some(arr) = args.get("focusLessons").and_then(|v| v.as_array()) {
         let mut parsed = Vec::new();

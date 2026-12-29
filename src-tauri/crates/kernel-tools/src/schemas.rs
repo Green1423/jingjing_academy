@@ -110,7 +110,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "notebook_update_overview".into(),
-                description: "编写或更新当前笔记本首页的「学习进度模块 (topics)」、「教学需求 (teachingRequirements)」与「重点课程 (focusLessons)」。在新建笔记本的初始会话中，应根据用户学习目标与已附加资料调用此工具规划首页内容；填写入 `teachingRequirements`（全局或各 topic 专属）的教学需求会自动追加到用户点击进度模块时自动生成的学习提示词后面。".into(),
+                description: "编写或更新当前笔记本首页的「学习进度模块 (topics)」、「教学需求 (teachingRequirements)」与「重点课程 (focusLessons)」。`topics` 默认按 id/title 增量合并更新，未传入的既有模块会自动保留（日常同步进度只需传变动模块，切勿用 replaceTopics 覆盖删除未涉及章节）；填写入 `teachingRequirements`（全局或各 topic 专属）的教学需求会自动追加到用户点击进度模块时自动生成的学习提示词后面。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -121,11 +121,11 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         },
                         "topics": {
                             "type": "array",
-                            "description": "学习进度主题模块列表（建议 3~5 项）",
+                            "description": "学习进度主题模块列表（默认按 id/title 增量合并，未传入的既有模块自动保留；已有模块中省略的 completed/total/status/teachingRequirements 也会保留原值）",
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "id": { "type": "string" },
+                                    "id": { "type": "string", "description": "已有模块的原始 id（优先沿用，避免重编）" },
                                     "title": { "type": "string" },
                                     "completed": { "type": "integer" },
                                     "total": { "type": "integer" },
@@ -137,6 +137,15 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                 },
                                 "required": ["title"]
                             }
+                        },
+                        "replaceTopics": {
+                            "type": "boolean",
+                            "description": "可选：仅当用户明确要求重写/重构整本课程大纲时设为 true 才整表替换 topics；默认 false（增量合并，永不因漏传而删减章节）"
+                        },
+                        "removeTopicIds": {
+                            "type": "array",
+                            "description": "可选：仅当用户明确要求删除特定章节时，传入要移除的进度模块 id 列表",
+                            "items": { "type": "string" }
                         },
                         "focusLessons": {
                             "type": "array",

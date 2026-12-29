@@ -27,6 +27,10 @@ import {
   type LabDeliverableSummary,
   type NoteDeliverableSummary,
 } from '@/utils/lessonCompletionSync';
+import {
+  mergeOverviewFromTurn,
+  snapshotOverviewMergeBase,
+} from '@/utils/overviewMerge';
 import { isStepBranchSession } from '@/utils/sessionBranches';
 import { isGraphStepStage } from '@/utils/stepFlow';
 import { reconcileStepEditView } from '@/utils/stepEdit';
@@ -547,38 +551,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     };
 
     let turnFailed = false;
-    // Track Hub overview fields from turn start so concurrent System/Academic
-    // Concierge updates cannot be rolled back by a stale teaching-turn snapshot.
-    const snapshotOverviewBaseline = (d: CanvasDocument) => ({
-      title: d.title,
-      topicsSig: JSON.stringify(d.topics ?? []),
-      teachingRequirements: d.teachingRequirements ?? null,
-      focusLessonsSig: JSON.stringify(d.focusLessons ?? []),
-      schedulesSig: JSON.stringify(d.schedules ?? []),
-    });
-    const turnOverviewBase = snapshotOverviewBaseline(get().doc);
+    // Track Hub overview fields from turn start with three-way merge so concurrent
+    // System/Academic Concierge updates cannot be rolled back by a stale teaching snapshot.
+    let turnOverviewBase = snapshotOverviewMergeBase(get().doc);
     const mergeTurnOverviewFields = (liveDoc: CanvasDocument, incoming: CanvasDocument) => {
-      const nextTopicsSig = JSON.stringify(incoming.topics ?? []);
-      const nextFocusSig = JSON.stringify(incoming.focusLessons ?? []);
-      const nextSchedSig = JSON.stringify(incoming.schedules ?? []);
-      const nextTeachingReq = incoming.teachingRequirements ?? null;
-      const titleChanged = Boolean(incoming.title) && incoming.title !== turnOverviewBase.title;
-      const topicsChanged = nextTopicsSig !== turnOverviewBase.topicsSig;
-      const focusChanged = nextFocusSig !== turnOverviewBase.focusLessonsSig;
-      const schedChanged = nextSchedSig !== turnOverviewBase.schedulesSig;
-      const reqChanged = nextTeachingReq !== turnOverviewBase.teachingRequirements;
-      if (titleChanged) turnOverviewBase.title = incoming.title;
-      if (topicsChanged) turnOverviewBase.topicsSig = nextTopicsSig;
-      if (focusChanged) turnOverviewBase.focusLessonsSig = nextFocusSig;
-      if (schedChanged) turnOverviewBase.schedulesSig = nextSchedSig;
-      if (reqChanged) turnOverviewBase.teachingRequirements = nextTeachingReq;
-      return {
-        title: titleChanged ? incoming.title : liveDoc.title,
-        topics: topicsChanged ? (incoming.topics ?? liveDoc.topics) : liveDoc.topics,
-        teachingRequirements: reqChanged ? nextTeachingReq : (liveDoc.teachingRequirements ?? null),
-        focusLessons: focusChanged ? (incoming.focusLessons ?? liveDoc.focusLessons) : liveDoc.focusLessons,
-        schedules: schedChanged ? (incoming.schedules ?? liveDoc.schedules) : liveDoc.schedules,
-      };
+      const { overview, nextBase } = mergeOverviewFromTurn(turnOverviewBase, liveDoc, incoming);
+      turnOverviewBase = nextBase;
+      return overview;
     };
 
     // Track non-Step learning deliverables produced during this turn so Lab,
