@@ -197,15 +197,12 @@ export function ProgressSection({
                         className={`jj-progress-fill h-full w-full rounded-full ${barColor}`}
                       />
                     </div>
-                    <div className="flex items-center gap-2 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] min-w-0">
+                    <div className="flex items-start gap-2 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] min-w-0">
                       <span className="tabular-nums shrink-0">
                         {topic.completed} / {topic.total}
                       </span>
                       {topicReq && (
-                        <span
-                          title={`教学需求：${topicReq}`}
-                          className="truncate min-w-0"
-                        >
+                        <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
                           · 教学需求：{topicReq}
                         </span>
                       )}
@@ -218,8 +215,7 @@ export function ProgressSection({
 
           {teachingRequirements?.trim() && (
             <div
-              title={`通用教学需求：${teachingRequirements.trim()}`}
-              className="rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] px-3.5 py-2 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2"
+              className="rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] px-3.5 py-2.5 text-jj-11-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap wrap-anywhere"
             >
               <span className="font-medium text-[var(--md-sys-color-on-surface)]">教务处教学需求：</span>
               <span>{teachingRequirements.trim()}</span>
