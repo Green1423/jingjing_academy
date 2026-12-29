@@ -28,19 +28,48 @@ pub(super) fn confined_study_path(workspace_root: &Path, raw_path: &str) -> Opti
     confine_existing_file(&root, raw_path)
 }
 
+fn required_stage_for_skill(skill_name: &str) -> Option<(kernel_vault::StageKind, &'static str)> {
+    use kernel_vault::StageKind;
+    match skill_name {
+        "teach-canvas-step" | "teach-socratic-drill" | "teach-paper-reading" => {
+            Some((StageKind::Canvas, "canvas"))
+        }
+        "teach-mindmap-step" => Some((StageKind::Mindmap, "mindmap")),
+        "teach-slide-step" => Some((StageKind::Slide, "slide")),
+        "teach-math-step" => Some((StageKind::Math, "math")),
+        "teach-flashcard-mode" => Some((StageKind::Flashcard, "flashcard")),
+        _ => None,
+    }
+}
+
 pub(super) async fn skill(
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
     let skill_name = req_str(args, "name")?;
-    let reg = ctx.skills.read().await;
-    let loaded = reg
-        .load(&skill_name, true)
-        .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
-    Ok(DispatchOutput::step(
-        SkillRegistry::render_skill_content(&loaded),
-        None,
-    ))
+    let mut rendered = {
+        let reg = ctx.skills.read().await;
+        let loaded = reg
+            .load(&skill_name, true)
+            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+        SkillRegistry::render_skill_content(&loaded)
+    };
+    if let Some((required_stage, stage_str)) = required_stage_for_skill(&skill_name) {
+        let active_stage = {
+            let doc = ctx.document.read().await;
+            doc.active_session_id
+                .as_deref()
+                .and_then(|sid| doc.sessions.iter().find(|s| s.id == sid))
+                .map(|s| s.active_stage)
+                .unwrap_or(kernel_vault::StageKind::None)
+        };
+        if active_stage != required_stage {
+            rendered.push_str(&format!(
+                "\n\n【舞台工具按需解锁】当前会话尚未进入 `{stage_str}` 舞台，因此上述舞台写入/Step 工具暂未出现在当前工具列表中；请直接调用 `open_teaching_stage(stage=\"{stage_str}\", ...)`，调用后系统会在本回合下一步自动解锁该舞台的全部写入工具并继续执行。"
+            ));
+        }
+    }
+    Ok(DispatchOutput::step(rendered, None))
 }
 
 pub(super) async fn read_study_file(
@@ -450,6 +479,54 @@ mod tests {
             .await
             .unwrap();
         assert!(!txt_out.content.contains("总页数="), "got: {}", txt_out.content);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn loading_stage_skill_before_opening_stage_appends_unlock_hint() {
+        use chrono::Utc;
+        use kernel_vault::{StageKind, StudySession, TeachingMode, VaultStore};
+        use serde_json::json;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "jj-skill-unlock-hint-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault = VaultStore::new(tmp.clone()).unwrap();
+        let mut doc = vault.create_notebook("幻灯片解锁提示").unwrap();
+        doc.sessions.push(StudySession {
+            id: "sess-1".into(),
+            title: "新课堂".into(),
+            teaching_mode: TeachingMode::GeneralChat,
+            active_stage: StageKind::None,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        doc.active_session_id = Some("sess-1".into());
+        let ctx = crate::test_ctx(&tmp, false);
+        *ctx.document.write().await = doc;
+        *ctx.skills.write().await = kernel_skills::SkillRegistry::new(
+            None,
+            vec![],
+            Some(vault.bundled_skills_dir()),
+        );
+
+        // Before opening slide stage: appends explicit unlock hint.
+        let before = super::skill(&json!({ "name": "teach-slide-step" }), &ctx)
+            .await
+            .unwrap();
+        assert!(before.content.contains("【舞台工具按需解锁】"), "got: {}", before.content);
+        assert!(before.content.contains(r#"open_teaching_stage(stage="slide""#), "got: {}", before.content);
+
+        // After entering slide stage: no redundant hint.
+        ctx.document.write().await.sessions[0].active_stage = StageKind::Slide;
+        let after = super::skill(&json!({ "name": "teach-slide-step" }), &ctx)
+            .await
+            .unwrap();
+        assert!(!after.content.contains("【舞台工具按需解锁】"), "got: {}", after.content);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

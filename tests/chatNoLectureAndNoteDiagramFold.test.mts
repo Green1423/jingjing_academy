@@ -11,7 +11,8 @@ test('system prompt, general-chat skill, branch prompt, and tool schemas forbid 
 
   const skills = read('src-tauri/crates/kernel-vault/src/skills_seed.rs');
   assert.match(skills, /严禁在聊天对话框正文讲解知识点/);
-  assert.match(skills, /也不要写完笔记后在聊天里开讲/);
+  assert.match(skills, /严禁在聊天对话框正文讲解知识点（含写完笔记后）/);
+  assert.match(skills, /自动解锁该舞台写入\/Step 工具与技能/);
 
   const turn = read('src-tauri/crates/kernel-runtime/src/turn.rs');
   assert.match(turn, /严禁在聊天对话框正文讲解知识点/);

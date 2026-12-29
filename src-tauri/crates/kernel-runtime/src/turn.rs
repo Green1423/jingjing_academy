@@ -287,7 +287,7 @@ fn register_branch_task(assembler: &mut PromptAssembler, active_teaching_mode: T
         text: if active_teaching_mode == TeachingMode::SlideStep {
             "当前角色是幻灯片教学支线讲师。只完成分派任务，先读课件与资料，再用 slide_create_deck 一次提交整套页面和每页对应的 Step 讲稿 stepNarration，至少两页。系统同步生成一页一个 Step，最后一页收尾。旧课件补齐后用 slide_prepare_steps。检查后结束回合，勿逐步提交、切换舞台或委派。".into()
         } else if active_teaching_mode == TeachingMode::GeneralChat {
-            "当前是教学支线，严禁在聊天对话框正文讲解知识点，必须按【本次具体教学任务】调用对应工具在舞台、交互实验室或工件中交付，不再委派，聊天只做简短汇报。交互网页、可点击的分步演示或仿真用交互实验室。新建时确定核心操作就用 lab_upsert 提交能看到变化的首版，已有实验先 lab_read。本回合继续用 lab_patch 分段补齐，lab_run_tests 验证。页面内步骤不提交教学 Step，不用自由画布。笔记和试卷用各自工具（写完笔记也不得在聊天正文代替舞台授课）。制作画布、导图、数学画板、幻灯片或词卡讲解时调用一次 open_teaching_stage，随后按对应模式制作。".into()
+            "当前是教学支线，严禁在聊天对话框正文讲解知识点，必须按【本次具体教学任务】调用对应工具在舞台、交互实验室或工件中交付，不再委派，聊天只做简短汇报。交互网页、可点击的分步演示或仿真用交互实验室。新建时确定核心操作就用 lab_upsert 提交能看到变化的首版，已有实验先 lab_read。本回合继续用 lab_patch 分段补齐，lab_run_tests 验证。页面内步骤不提交教学 Step，不用自由画布。笔记和试卷用各自工具（写完笔记也不得在聊天正文代替舞台授课）。制作画布、导图、数学画板、幻灯片或词卡讲解时先调用一次 open_teaching_stage（未开舞台前写入/Step 工具暂不显示属正常按需加载，调用后本回合下一步即自动解锁对应写入工具与技能），随后按对应模式制作。".into()
         } else if matches!(active_teaching_mode, TeachingMode::ExamMode | TeachingMode::FlashcardMode) {
             "当前角色是教学支线制作讲师。只完成分派的笔记、词卡、闪卡或试卷任务。读取相关资料，使用当前舞台可用工具完成内容后结束，不创建 Step，不切换舞台或委派任务。".into()
         } else {
@@ -1455,7 +1455,7 @@ impl AcademyRuntime {
                 fresh.history.push(Message::user_reminder(
                     "stage-switch",
                     format!(
-                        "系统已切换到新的活动文件（教学模式 {:?}）。旧模式的技能说明、工具清单和旧文件上下文全部失效；请严格以最新系统提示、最新技能说明和当前 tools 定义为准，继续完成用户刚才的请求。",
+                        "系统已切换到新的活动文件（教学模式 {:?}），该舞台的写入/Step 工具现已解锁。旧模式的技能说明、工具清单和旧文件上下文全部失效；请严格以最新系统提示、最新技能说明和当前 tools 定义为准，继续完成用户刚才的请求。",
                         current_mode
                     ),
                 ));

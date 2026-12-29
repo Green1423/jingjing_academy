@@ -7,8 +7,8 @@ impl VaultStore {
         let skills: [(&str, &str, &str); 10] = [
             (
                 "teach-general-chat",
-                "通用对话：严禁对话框正文讲解，必须进舞台、交互实验室或委派支线。",
-                "【通用对话】严禁在聊天对话框正文讲解知识点，也不要写完笔记后在聊天里开讲。单项讲解先 `open_teaching_stage`；多节任务用 `delegate_teaching_task`。交互网页/仿真用 `lab_upsert`（不开舞台，先交首版再分段补齐）；笔记用 `markdown_note_upsert`。聊天只做简短确认与引导。",
+                "通用对话：严禁正文讲解，进舞台、交互实验室或委派支线。",
+                "【通用对话】严禁在聊天对话框正文讲解知识点（含写完笔记后）。单项先 `open_teaching_stage`（下一步自动解锁该舞台写入/Step 工具与技能）；多节用 `delegate_teaching_task`；交互网页/仿真用 `lab_upsert`（不开舞台，先首版再补齐）；笔记用 `markdown_note_upsert`。聊天仅简短引导。",
             ),
             (
                 "teach-canvas-step",
@@ -126,6 +126,7 @@ mod prompt_tests {
             "`x`,`y`",
             "拖轨道或标签",
             "临时随堂反问",
+            "自动解锁该舞台写入/Step 工具",
         ] {
             assert!(all.contains(contract), "mode skill contract missing: {contract}");
         }
