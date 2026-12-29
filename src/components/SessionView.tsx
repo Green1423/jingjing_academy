@@ -31,10 +31,11 @@ import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { MainlineHall } from '@/components/MainlineHall';
-import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton, PrefillLabel } from '@/components/ChatRecordParts';
+import { AssistantTimeline, ChatEmptyState, ChatToolGroup, MessageRetryButton, PrefillLabel } from '@/components/ChatRecordParts';
 import { useSessionChat } from '@/hooks/useSessionChat';
 import type { StageKind } from '@/types/models';
 import { isStageFileKind } from '@/utils/stageFiles';
+import { groupStandaloneToolItems } from '@/utils/messageTimeline';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import { SHADOW_CLASSES } from '@/theme/palette';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
@@ -110,11 +111,12 @@ const InlineSessionChat: React.FC<{ hall?: boolean }> = ({ hall = false }) => {
         >
         <div className="max-w-3xl mx-auto space-y-5">
           {!displayedItems.length && <ChatEmptyState mode={emptyMode} step={activeStepIndex} />}
-          {displayedItems.map((item) => {
-            if (item.role === 'tool') {
-              if (timelineRowIds.has(item.id)) return null;
-              return <ChatToolRow key={item.id} toolName={item.toolName ?? 'tool'} text={item.text} isError={item.isError} />;
+          {groupStandaloneToolItems(displayedItems, timelineRowIds).map((segment) => {
+            if (segment.kind === 'tool-group') {
+              return <ChatToolGroup key={'tool-group:' + segment.start} items={segment.items} />;
             }
+            const item = segment.item;
+            if (item.role === 'tool') return null;
 
             if (item.role === 'user') {
               return (
