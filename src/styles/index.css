@@ -2466,7 +2466,11 @@ select:focus-visible {
 
 html[data-jj-capturing] *,
 html[data-jj-capturing] *::before,
-html[data-jj-capturing] *::after {
+html[data-jj-capturing] *::after,
+[data-jj-capturing],
+[data-jj-capturing] *,
+[data-jj-capturing] *::before,
+[data-jj-capturing] *::after {
   animation: none !important;
   transition: none !important;
 }

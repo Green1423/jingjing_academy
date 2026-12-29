@@ -7,14 +7,16 @@ import { summarizeProgress } from '@/utils/progress';
 
 interface ProgressSectionProps {
   topics: TopicProgress[] | undefined;
+  teachingRequirements?: string | null;
   conciergeRunning: boolean;
   onInitialize: () => void;
-  onStartTopic: (title: string) => void;
+  onStartTopic: (topic: TopicProgress) => void;
 }
 
 /** "你的进度": empty-state CTA, donut chart, topic bars and legend. */
 export function ProgressSection({
   topics,
+  teachingRequirements,
   conciergeRunning,
   onInitialize,
   onStartTopic,
@@ -170,12 +172,14 @@ export function ProgressSection({
                     : topic.status === 'needs-work'
                       ? 'bg-[var(--md-sys-color-error)]'
                       : 'bg-[var(--md-sys-color-outline)]';
+                const topicReq = topic.teachingRequirements?.trim();
                 return (
                   <button
                     key={topic.id}
                     type="button"
+                    data-ctx-topic-id={topic.id}
                     data-ctx-topic-title={topic.title}
-                    onClick={() => onStartTopic(topic.title)}
+                    onClick={() => onStartTopic(topic)}
                     className="w-full text-left group space-y-1.5 hover:opacity-95 transition-opacity"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -193,14 +197,34 @@ export function ProgressSection({
                         className={`jj-progress-fill h-full w-full rounded-full ${barColor}`}
                       />
                     </div>
-                    <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
-                      {topic.completed} / {topic.total}
+                    <div className="flex items-center gap-2 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] min-w-0">
+                      <span className="tabular-nums shrink-0">
+                        {topic.completed} / {topic.total}
+                      </span>
+                      {topicReq && (
+                        <span
+                          title={`教学需求：${topicReq}`}
+                          className="truncate min-w-0"
+                        >
+                          · 教学需求：{topicReq}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {teachingRequirements?.trim() && (
+            <div
+              title={`通用教学需求：${teachingRequirements.trim()}`}
+              className="rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] px-3.5 py-2 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2"
+            >
+              <span className="font-medium text-[var(--md-sys-color-on-surface)]">教务处教学需求：</span>
+              <span>{teachingRequirements.trim()}</span>
+            </div>
+          )}
 
           {/* Legend */}
           <div className="flex items-center justify-center gap-5 pt-1 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">

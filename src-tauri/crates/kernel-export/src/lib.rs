@@ -35,12 +35,63 @@ fn xml_escape(s: &str) -> String {
 
 /// Converts 1920x1080 logical slide coords to standard 16:9 widescreen PPTX EMUs (12192000 x 6858000).
 fn px_to_emu_x(x: f64) -> i64 {
-    ((x / 1920.0) * 12_192_000.0).round() as i64
+    let safe = if x.is_finite() { x.clamp(-1920.0, 3840.0) } else { 0.0 };
+    ((safe / 1920.0) * 12_192_000.0).round() as i64
 }
 
 fn px_to_emu_y(y: f64) -> i64 {
-    ((y / 1080.0) * 6_858_000.0).round() as i64
+    let safe = if y.is_finite() { y.clamp(-1080.0, 2160.0) } else { 0.0 };
+    ((safe / 1080.0) * 6_858_000.0).round() as i64
 }
+
+fn theme_xml_document() -> &'static str {
+    // OOXML CT_StyleMatrix requires at least 3 items in each of fillStyleLst,
+    // lnStyleLst, effectStyleLst, and bgFillStyleLst; fewer than 3 causes
+    // Microsoft PowerPoint to reject the package as corrupted (0x80070570).
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="JingJingM3">
+  <a:themeElements>
+    <a:clrScheme name="PaperCobalt">
+      <a:dk1><a:srgbClr val="1C1B1F"/></a:dk1><a:lt1><a:srgbClr val="FAF9F6"/></a:lt1>
+      <a:dk2><a:srgbClr val="365899"/></a:dk2><a:lt2><a:srgbClr val="F4F4F0"/></a:lt2>
+      <a:accent1><a:srgbClr val="365899"/></a:accent1><a:accent2><a:srgbClr val="D99B26"/></a:accent2>
+      <a:accent3><a:srgbClr val="3D7A5A"/></a:accent3><a:accent4><a:srgbClr val="575F72"/></a:accent4>
+      <a:accent5><a:srgbClr val="8AB4F8"/></a:accent5><a:accent6><a:srgbClr val="F2B84B"/></a:accent6>
+      <a:hlink><a:srgbClr val="365899"/></a:hlink><a:folHlink><a:srgbClr val="575F72"/></a:folHlink>
+    </a:clrScheme>
+    <a:fontScheme name="NotoSans">
+      <a:majorFont><a:latin typeface="Calibri"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/></a:majorFont>
+      <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/></a:minorFont>
+    </a:fontScheme>
+    <a:fmtScheme name="Clean">
+      <a:fillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:fillStyleLst>
+      <a:lnStyleLst>
+        <a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+        <a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+        <a:ln w="28575"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+      </a:lnStyleLst>
+      <a:effectStyleLst>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+      </a:effectStyleLst>
+      <a:bgFillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:bgFillStyleLst>
+    </a:fmtScheme>
+  </a:themeElements>
+  <a:objectDefaults/>
+  <a:extraClrSchemeLst/>
+</a:theme>"#
+}
+
+const GRP_SP_PR: &str = r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#;
 
 /// Pure-Rust OOXML `.pptx` exporter supporting Text, Table, Callout, and Image caption blocks.
 /// Inline `data:image/...` payloads are embedded; local file paths are *not* read by this
@@ -76,9 +127,26 @@ pub fn export_slide_deck_pptx_within(
         deck.frames.clone()
     };
 
-    // 1. [Content_Types].xml (includes png/jpeg/gif media defaults + speaker notes overrides)
+    let has_any_notes = frames
+        .iter()
+        .any(|f| f.notes.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false));
+    let dark = deck.theme.as_deref() == Some("dark");
+    let paper = match deck.theme.as_deref() {
+        Some("dark") => "131722",
+        Some("academic") => "F4F7FC",
+        _ => "FAF9F6",
+    };
+    let accent_bar_hex = if dark { "6EA8FE" } else { "365899" };
+
+    // 1. [Content_Types].xml (includes png/jpeg/gif/webp media defaults + notes master/slides overrides)
     let mut slide_overrides = String::new();
     let mut notes_overrides = String::new();
+    if has_any_notes {
+        notes_overrides.push_str(
+            r#"<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>
+  <Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#,
+        );
+    }
     for (idx, frame) in frames.iter().enumerate() {
         let i = idx + 1;
         slide_overrides.push_str(&format!(
@@ -133,6 +201,15 @@ pub fn export_slide_deck_pptx_within(
             r#"<Relationship Id="rId{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide{i}.xml"/>"#
         ));
     }
+    let notes_master_id_lst = if has_any_notes {
+        let nm_rid = frames.len() + 2;
+        pres_rels.push_str(&format!(
+            r#"<Relationship Id="rId{nm_rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="notesMasters/notesMaster1.xml"/>"#
+        ));
+        format!(r#"<p:notesMasterIdLst><p:notesMasterId r:id="rId{nm_rid}"/></p:notesMasterIdLst>"#)
+    } else {
+        String::new()
+    };
 
     let presentation_xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -140,6 +217,7 @@ pub fn export_slide_deck_pptx_within(
                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
                 xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
+  {notes_master_id_lst}
   <p:sldIdLst>{sld_id_list}</p:sldIdLst>
   <p:sldSz cx="12192000" cy="6858000"/>
   <p:notesSz cx="6858000" cy="9144000"/>
@@ -157,16 +235,18 @@ pub fn export_slide_deck_pptx_within(
     zip.start_file("ppt/_rels/presentation.xml.rels", opts)?;
     zip.write_all(pres_rels_xml.as_bytes())?;
 
-    // 4. Minimal valid SlideMaster, SlideLayout, Theme
-    zip.start_file("ppt/slideMasters/slideMaster1.xml", opts)?;
-    zip.write_all(
-        br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    // 4. Valid SlideMaster, SlideLayout, Theme (and optional NotesMaster + dedicated theme2)
+    let slide_master_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-  <p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FAF9F6"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>
+  <p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="{paper}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>{GRP_SP_PR}</p:spTree></p:cSld>
   <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
   <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>
-</p:sldMaster>"#,
-    )?;
+  <p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles>
+</p:sldMaster>"#
+    );
+    zip.start_file("ppt/slideMasters/slideMaster1.xml", opts)?;
+    zip.write_all(slide_master_xml.as_bytes())?;
 
     zip.start_file("ppt/slideMasters/_rels/slideMaster1.xml.rels", opts)?;
     zip.write_all(
@@ -177,13 +257,15 @@ pub fn export_slide_deck_pptx_within(
 </Relationships>"#,
     )?;
 
-    zip.start_file("ppt/slideLayouts/slideLayout1.xml", opts)?;
-    zip.write_all(
-        br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    let slide_layout_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank">
-  <p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>
-</p:sldLayout>"#,
-    )?;
+  <p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>{GRP_SP_PR}</p:spTree></p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:sldLayout>"#
+    );
+    zip.start_file("ppt/slideLayouts/slideLayout1.xml", opts)?;
+    zip.write_all(slide_layout_xml.as_bytes())?;
 
     zip.start_file("ppt/slideLayouts/_rels/slideLayout1.xml.rels", opts)?;
     zip.write_all(
@@ -193,37 +275,39 @@ pub fn export_slide_deck_pptx_within(
 </Relationships>"#,
     )?;
 
+    let theme_xml = theme_xml_document();
     zip.start_file("ppt/theme/theme1.xml", opts)?;
-    zip.write_all(
-        br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="JingJingM3">
-  <a:themeElements>
-    <a:clrScheme name="PaperCobalt">
-      <a:dk1><a:srgbClr val="1C1B1F"/></a:dk1><a:lt1><a:srgbClr val="FAF9F6"/></a:lt1>
-      <a:dk2><a:srgbClr val="365899"/></a:dk2><a:lt2><a:srgbClr val="F4F4F0"/></a:lt2>
-      <a:accent1><a:srgbClr val="365899"/></a:accent1><a:accent2><a:srgbClr val="D99B26"/></a:accent2>
-      <a:accent3><a:srgbClr val="3D7A5A"/></a:accent3><a:accent4><a:srgbClr val="575F72"/></a:accent4>
-      <a:accent5><a:srgbClr val="8AB4F8"/></a:accent5><a:accent6><a:srgbClr val="F2B84B"/></a:accent6>
-      <a:hlink><a:srgbClr val="365899"/></a:hlink><a:folHlink><a:srgbClr val="575F72"/></a:folHlink>
-    </a:clrScheme>
-    <a:fontScheme name="NotoSans">
-      <a:majorFont><a:latin typeface="Calibri"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/></a:majorFont>
-      <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/></a:minorFont>
-    </a:fontScheme>
-    <a:fmtScheme name="Clean"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>
-  </a:themeElements>
-</a:theme>"#,
-    )?;
+    zip.write_all(theme_xml.as_bytes())?;
+
+    if has_any_notes {
+        // PowerPoint requires NotesMaster to reference its own dedicated theme part (theme2.xml);
+        // sharing theme1.xml with SlideMaster triggers corruption errors on open.
+        zip.start_file("ppt/theme/theme2.xml", opts)?;
+        zip.write_all(theme_xml.as_bytes())?;
+
+        let notes_master_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notesMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>{GRP_SP_PR}</p:spTree></p:cSld>
+  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+  <p:notesStyle/>
+</p:notesMaster>"#
+        );
+        zip.start_file("ppt/notesMasters/notesMaster1.xml", opts)?;
+        zip.write_all(notes_master_xml.as_bytes())?;
+
+        zip.start_file("ppt/notesMasters/_rels/notesMaster1.xml.rels", opts)?;
+        zip.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme2.xml"/>
+</Relationships>"#,
+        )?;
+    }
 
     // 5. Individual Slides (with real media embedding, 4-tone callouts, styled cards, zebra tables, footer & speaker notes)
     let mut media_counter = 0u32;
     let total_slides = frames.len();
-    let dark = deck.theme.as_deref() == Some("dark");
-    let paper = match deck.theme.as_deref() {
-        Some("dark") => "131722",
-        Some("academic") => "F4F7FC",
-        _ => "FAF9F6",
-    };
     for (idx, frame) in frames.iter().enumerate() {
         let slide_num = idx + 1;
         let mut shapes_xml = String::new();
@@ -233,13 +317,13 @@ pub fn export_slide_deck_pptx_within(
         let mut next_rel_id = 2u32;
         let mut next_shape_id = 3u32;
 
-        // Subtle top cobalt accent bar (executive deck polish)
-        shapes_xml.push_str(
+        // Subtle top cobalt/sky accent bar (executive deck polish)
+        shapes_xml.push_str(&format!(
             r#"<p:sp>
   <p:nvSpPr><p:cNvPr id="2" name="TopAccentBar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-  <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="76200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="365899"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>
-</p:sp>"#,
-        );
+  <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="76200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{accent_bar_hex}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>
+</p:sp>"#
+        ));
         for block in &frame.blocks {
             let hidden = if block.hidden { r#" hidden="1""# } else { "" };
             let x = px_to_emu_x(block.x);
@@ -262,26 +346,53 @@ pub fn export_slide_deck_pptx_within(
                     let paras = styled_paragraphs(markdown, block.font_scale.unwrap_or(1.0), style, dark);
                     let (geom, fill_and_ln) = pptx_box(style, dark, is_header && block.style.is_none());
                     let direction = if style.vertical == Some(true) { "eaVert" } else { "horz" };
+                    let anchor = if block.height <= 145.0 || style.shape.is_some() { r#" anchor="ctr""# } else { "" };
+                    let c_nv_sp_pr = if style.shape.is_some() { "<p:cNvSpPr/>" } else { r#"<p:cNvSpPr txBox="1"/>"# };
+                    let av_lst = if geom == "roundRect" {
+                        let min_dim = block.width.min(block.height).max(1.0);
+                        let adj = ((24.0 / min_dim) * 100_000.0).round().clamp(2000.0, 16667.0) as u32;
+                        format!(r#"<a:gd name="adj" fmla="val {adj}"/>"#)
+                    } else {
+                        String::new()
+                    };
                     shapes_xml.push_str(&format!(
                         r#"<p:sp>
-  <p:nvSpPr><p:cNvPr id="{sid}"{hidden} name="Text {sid}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
-  <p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="{geom}"><a:avLst/></a:prstGeom>{fill_and_ln}</p:spPr>
-  <p:txBody><a:bodyPr vert="{direction}" wrap="square" lIns="160000" tIns="120000" rIns="160000" bIns="120000"/><a:lstStyle/>{paras}</p:txBody>
+  <p:nvSpPr><p:cNvPr id="{sid}"{hidden} name="Text {sid}"/>{c_nv_sp_pr}<p:nvPr/></p:nvSpPr>
+  <p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="{geom}"><a:avLst>{av_lst}</a:avLst></a:prstGeom>{fill_and_ln}</p:spPr>
+  <p:txBody><a:bodyPr vert="{direction}" wrap="square"{anchor} lIns="160000" tIns="120000" rIns="160000" bIns="120000"><a:normAutofit/></a:bodyPr><a:lstStyle/>{paras}</p:txBody>
 </p:sp>"#
                     ));
                 }
                 SlideBlockContent::Callout { title, body, tone } => {
-                    let (bg_hex, border_hex, title_hex) = match tone.as_str() {
-                        "cobalt" => ("EAF1FC", "365899", "1F3D7A"),
-                        "emerald" => ("E9F7EF", "2E8B57", "185A37"),
-                        "rose" => ("FDECEF", "D6455D", "8F1D32"),
-                        _ => ("FDF5E6", "D99B26", "805700"),
+                    let (bg_hex, border_hex, title_hex, body_hex) = match (tone.as_str(), dark) {
+                        ("cobalt", false) => ("EAF1FC", "365899", "1F3D7A", "1C1B1F"),
+                        ("emerald", false) => ("E9F7EF", "2E8B57", "185A37", "1C1B1F"),
+                        ("rose", false) => ("FDECEF", "D6455D", "8F1D32", "1C1B1F"),
+                        (_, false) => ("FDF5E6", "D99B26", "805700", "3B2F18"),
+                        ("cobalt", true) => ("1E2941", "80ADFF", "9BC0FF", "DCE8FF"),
+                        ("emerald", true) => ("18312E", "34D399", "6EE7B7", "D1FAE5"),
+                        ("rose", true) => ("35202C", "FB7185", "FDA4AF", "FFE4E6"),
+                        (_, true) => ("302922", "D99B26", "F6C76B", "F3E8D2"),
                     };
-                    let mut paras = format!(
-                        r#"<a:p><a:pPr spcAft="120000"/><a:r><a:rPr lang="zh-CN" sz="1800" b="1"><a:solidFill><a:srgbClr val="{title_hex}"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
-                        xml_escape(title)
-                    );
-                    paras.push_str(&render_pptx_paragraphs(body, 0.95));
+                    let mut title_style = SlideBlockStyle::default();
+                    title_style.bold = Some(true);
+                    let mut title_runs = Vec::new();
+                    slide_runs(title.trim(), &title_style, 0, None, &mut title_runs);
+                    let mut paras = String::from(r#"<a:p><a:pPr><a:spcAft><a:spcPts val="600"/></a:spcAft></a:pPr>"#);
+                    if title_runs.is_empty() {
+                        paras.push_str(&format!(
+                            r#"<a:r><a:rPr lang="zh-CN" sz="1800" b="1"><a:solidFill><a:srgbClr val="{title_hex}"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r>"#,
+                            xml_escape(title)
+                        ));
+                    } else {
+                        for (run_text, run_style, _) in title_runs {
+                            push_slide_run_with_ink(&mut paras, &xml_escape(run_text), 1800, &run_style, title_hex, dark);
+                        }
+                    }
+                    paras.push_str("</a:p>");
+                    if !body.trim().is_empty() {
+                        paras.push_str(&styled_paragraphs_with_default_ink(body, 0.95, &SlideBlockStyle::default(), body_hex, dark));
+                    }
                     shapes_xml.push_str(&format!(
                         r#"<p:sp>
   <p:nvSpPr><p:cNvPr id="{sid}"{hidden} name="Callout {sid}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
@@ -291,39 +402,53 @@ pub fn export_slide_deck_pptx_within(
     <a:solidFill><a:srgbClr val="{bg_hex}"/></a:solidFill>
     <a:ln w="19050"><a:solidFill><a:srgbClr val="{border_hex}"/></a:solidFill></a:ln>
   </p:spPr>
-  <p:txBody><a:bodyPr wrap="square" lIns="180000" tIns="140000" rIns="180000" bIns="140000"/><a:lstStyle/>{paras}</p:txBody>
+  <p:txBody><a:bodyPr wrap="square" lIns="180000" tIns="140000" rIns="180000" bIns="140000"><a:normAutofit/></a:bodyPr><a:lstStyle/>{paras}</p:txBody>
 </p:sp>"#
                     ));
                 }
                 SlideBlockContent::Table { headers, rows } => {
-                    let cols = headers.len().max(1);
-                    let col_w = cx / (cols as i64);
+                    let cols = headers
+                        .len()
+                        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+                        .max(1);
+                    let base_col_w = cx / (cols as i64);
+                    let rem_col_w = cx - base_col_w * (cols as i64);
                     let mut grid_cols = String::new();
-                    for _ in 0..cols {
-                        grid_cols.push_str(&format!(r#"<a:gridCol w="{col_w}"/>"#));
+                    for ci in 0..cols {
+                        let w = base_col_w + if ci == cols - 1 { rem_col_w } else { 0 };
+                        grid_cols.push_str(&format!(r#"<a:gridCol w="{w}"/>"#));
                     }
+                    let total_rows = (1 + rows.len()) as i64;
+                    let header_h = (cy / total_rows).clamp(260_000, 440_000);
+                    let row_h = (cy / total_rows).clamp(240_000, 400_000);
+                    let body_sz = if rows.len() >= 10 { 1100 } else if rows.len() >= 7 { 1200 } else { 1300 };
+                    let (head_bg, head_ink, row_even, row_odd, cell_ink, cell_border) = if dark {
+                        ("222A3D", "EEF2FA", "192030", "1E2638", "EEF2FA", "33415C")
+                    } else {
+                        ("365899", "FFFFFF", "FFFFFF", "F3F6FB", "1C1B1F", "DCE3F0")
+                    };
                     let mut rows_xml = String::new();
-                    rows_xml.push_str(r#"<a:tr h="440000">"#);
+                    rows_xml.push_str(&format!(r#"<a:tr h="{header_h}">"#));
                     // OOXML tables require every row (including the header
                     // row) to have exactly one <a:tc> per grid column. Empty
                     // headers used to emit <a:tr></a:tr>, which PowerPoint
                     // reports as corrupt. Keep an empty styled header cell.
                     for hi in 0..cols {
                         let h = headers.get(hi).map(String::as_str).unwrap_or("");
+                        let cell_paras = render_table_cell_paragraphs(h, 1400, true, head_ink, dark);
                         rows_xml.push_str(&format!(
-                            r#"<a:tc><a:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="365899"/></a:solidFill></a:tcPr></a:tc>"#,
-                            xml_escape(h)
+                            r#"<a:tc><a:txBody><a:bodyPr anchor="ctr" wrap="square"/><a:lstStyle/>{cell_paras}</a:txBody><a:tcPr marL="91440" marR="91440" marT="57150" marB="57150" anchor="ctr"><a:lnL w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="{head_bg}"/></a:solidFill></a:tcPr></a:tc>"#
                         ));
                     }
                     rows_xml.push_str("</a:tr>");
                     for (ri, r) in rows.iter().enumerate() {
-                        let row_bg = if ri % 2 == 0 { "FFFFFF" } else { "F3F6FB" };
-                        rows_xml.push_str(r#"<a:tr h="400000">"#);
+                        let row_bg = if ri % 2 == 0 { row_even } else { row_odd };
+                        rows_xml.push_str(&format!(r#"<a:tr h="{row_h}">"#));
                         for ci in 0..cols {
                             let cell = r.get(ci).map(String::as_str).unwrap_or("");
+                            let cell_paras = render_table_cell_paragraphs(cell, body_sz, false, cell_ink, dark);
                             rows_xml.push_str(&format!(
-                                r#"<a:tc><a:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1300"><a:solidFill><a:srgbClr val="1C1B1F"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="{row_bg}"/></a:solidFill></a:tcPr></a:tc>"#,
-                                xml_escape(cell)
+                                r#"<a:tc><a:txBody><a:bodyPr anchor="ctr" wrap="square"/><a:lstStyle/>{cell_paras}</a:txBody><a:tcPr marL="91440" marR="91440" marT="57150" marB="57150" anchor="ctr"><a:lnL w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="{cell_border}"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="{row_bg}"/></a:solidFill></a:tcPr></a:tc>"#
                             ));
                         }
                         rows_xml.push_str("</a:tr>");
@@ -337,6 +462,7 @@ pub fn export_slide_deck_pptx_within(
                     ));
                 }
                 SlideBlockContent::Image { src, caption } => {
+                    let clean_caption = caption.as_deref().map(str::trim).filter(|s| !s.is_empty());
                     if let Some((ext, img_bytes)) = resolve_embeddable_image(src, workspace_root) {
                         media_counter += 1;
                         let media_name = format!("image{media_counter}.{ext}");
@@ -347,41 +473,45 @@ pub fn export_slide_deck_pptx_within(
                         slide_rels_xml.push_str(&format!(
                             r#"<Relationship Id="{rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/{media_name}"/>"#
                         ));
-                        let img_h = if caption.is_some() { (cy as f64 * 0.86) as i64 } else { cy };
-                        let descr = xml_escape(caption.as_deref().unwrap_or("Slide Image"));
+                        let img_h = if clean_caption.is_some() { (cy as f64 * 0.86) as i64 } else { cy };
+                        let (pic_x, pic_y, pic_cx, pic_cy) =
+                            fit_image_rect(x, y, cx, img_h, image_dimensions(ext, &img_bytes));
+                        let descr = xml_escape(clean_caption.unwrap_or("Slide Image"));
                         shapes_xml.push_str(&format!(
                             r#"<p:pic>
   <p:nvPicPr><p:cNvPr id="{sid}"{hidden} name="Picture {sid}" descr="{descr}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>
   <p:blipFill><a:blip r:embed="{rel_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
-  <p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{img_h}"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 3500"/></a:avLst></a:prstGeom></p:spPr>
+  <p:spPr><a:xfrm><a:off x="{pic_x}" y="{pic_y}"/><a:ext cx="{pic_cx}" cy="{pic_cy}"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 3500"/></a:avLst></a:prstGeom></p:spPr>
 </p:pic>"#
                         ));
-                        if let Some(cap) = caption {
+                        if let Some(cap) = clean_caption {
                             let cap_id = next_shape_id;
                             next_shape_id += 1;
                             let cap_y = y + img_h + 40_000;
                             let cap_h = (cy - img_h).max(260_000);
+                            let cap_ink = if dark { "9BA6BC" } else { "575F72" };
                             shapes_xml.push_str(&format!(
                                 r#"<p:sp>
   <p:nvSpPr><p:cNvPr id="{cap_id}"{hidden} name="Caption {cap_id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
   <p:spPr><a:xfrm><a:off x="{x}" y="{cap_y}"/><a:ext cx="{cx}" cy="{cap_h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
-  <p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="1200"><a:solidFill><a:srgbClr val="575F72"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></p:txBody>
+  <p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="1200"><a:solidFill><a:srgbClr val="{cap_ink}"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></p:txBody>
 </p:sp>"#,
                                 xml_escape(cap)
                             ));
                         }
                     } else {
-                        let label = caption.as_deref().unwrap_or(src);
-                        let paras = render_pptx_paragraphs(&format!("[图片] {label}"), 1.0);
+                        let label = clean_caption.unwrap_or(src);
+                        let paras = styled_paragraphs(&format!("[图片] {label}"), 1.0, &SlideBlockStyle::default(), dark);
+                        let placeholder_bg = if dark { "1C2130" } else { "EEF2F9" };
                         shapes_xml.push_str(&format!(
                             r#"<p:sp>
   <p:nvSpPr><p:cNvPr id="{sid}"{hidden} name="Image {sid}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
   <p:spPr>
     <a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>
     <a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>
-    <a:solidFill><a:srgbClr val="EEF2F9"/></a:solidFill>
+    <a:solidFill><a:srgbClr val="{placeholder_bg}"/></a:solidFill>
   </p:spPr>
-  <p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>{paras}</p:txBody>
+  <p:txBody><a:bodyPr anchor="ctr" wrap="square"/><a:lstStyle/>{paras}</p:txBody>
 </p:sp>"#
                         ));
                     }
@@ -391,11 +521,12 @@ pub fn export_slide_deck_pptx_within(
 
         // Slide Footer (Deck title + Page number)
         let footer_id = next_shape_id;
+        let footer_ink = if dark { "9BA6BC" } else { "7A8294" };
         shapes_xml.push_str(&format!(
             r#"<p:sp>
   <p:nvSpPr><p:cNvPr id="{footer_id}" name="Footer"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
   <p:spPr><a:xfrm><a:off x="457200" y="6477000"/><a:ext cx="11277600" cy="280000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
-  <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1050"><a:solidFill><a:srgbClr val="7A8294"/></a:solidFill></a:rPr><a:t>{}    ·    {:02} / {:02}</a:t></a:r></a:p></p:txBody>
+  <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1050"><a:solidFill><a:srgbClr val="{footer_ink}"/></a:solidFill></a:rPr><a:t>{}    ·    {:02} / {:02}</a:t></a:r></a:p></p:txBody>
 </p:sp>"#,
             xml_escape(&deck.title),
             slide_num,
@@ -408,20 +539,38 @@ pub fn export_slide_deck_pptx_within(
             slide_rels_xml.push_str(&format!(
                 r#"<Relationship Id="{notes_rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide{slide_num}.xml"/>"#
             ));
+            let mut notes_paras = String::new();
+            for line in notes_txt.lines() {
+                if line.is_empty() {
+                    notes_paras.push_str(r#"<a:p><a:endParaRPr lang="zh-CN" sz="1200"/></a:p>"#);
+                } else {
+                    notes_paras.push_str(&format!(
+                        r#"<a:p><a:r><a:rPr lang="zh-CN" sz="1200"/><a:t>{}</a:t></a:r></a:p>"#,
+                        xml_escape(line)
+                    ));
+                }
+            }
+            if notes_paras.is_empty() {
+                notes_paras.push_str(r#"<a:p><a:endParaRPr lang="zh-CN" sz="1200"/></a:p>"#);
+            }
             let notes_xml = format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld><p:spTree>
     <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
-    <p:grpSpPr/>
+    {GRP_SP_PR}
     <p:sp>
-      <p:nvSpPr><p:cNvPr id="2" name="Notes Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
-      <p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="5029200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1200"/><a:t>{}</a:t></a:r></a:p></p:txBody>
+      <p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="685800" y="685800"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="685800" y="4000000"/><a:ext cx="5486400" cy="4500000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/>{notes_paras}</p:txBody>
     </p:sp>
   </p:spTree></p:cSld>
-</p:notes>"#,
-                xml_escape(notes_txt)
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:notes>"#
             );
             zip.start_file(format!("ppt/notesSlides/notesSlide{slide_num}.xml"), opts)?;
             zip.write_all(notes_xml.as_bytes())?;
@@ -430,7 +579,8 @@ pub fn export_slide_deck_pptx_within(
                 format!(
                     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide{slide_num}.xml"/>
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="../notesMasters/notesMaster1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide{slide_num}.xml"/>
 </Relationships>"#
                 )
                 .as_bytes(),
@@ -445,10 +595,11 @@ pub fn export_slide_deck_pptx_within(
     <p:bg><p:bgPr><a:solidFill><a:srgbClr val="{paper}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>
     <p:spTree>
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
-      <p:grpSpPr/>
+      {GRP_SP_PR}
       {shapes_xml}
     </p:spTree>
   </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>"#
         );
         zip.start_file(format!("ppt/slides/slide{slide_num}.xml"), opts)?;
@@ -470,14 +621,119 @@ pub fn export_slide_deck_pptx_within(
     Ok(buf.into_inner())
 }
 
+fn image_dimensions(ext: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    match ext {
+        "png" => {
+            if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR" {
+                let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+                let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            None
+        }
+        "gif" => {
+            if bytes.len() >= 10 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+                let w = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+                let h = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            None
+        }
+        "webp" => {
+            if bytes.len() < 16 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+                return None;
+            }
+            match &bytes[12..16] {
+                b"VP8X" if bytes.len() >= 30 => {
+                    let w = 1 + (u32::from(bytes[24]) | (u32::from(bytes[25]) << 8) | (u32::from(bytes[26]) << 16));
+                    let h = 1 + (u32::from(bytes[27]) | (u32::from(bytes[28]) << 8) | (u32::from(bytes[29]) << 16));
+                    (w > 0 && h > 0).then_some((w, h))
+                }
+                b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2f => {
+                    let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+                    let w = (bits & 0x3FFF) + 1;
+                    let h = ((bits >> 14) & 0x3FFF) + 1;
+                    (w > 0 && h > 0).then_some((w, h))
+                }
+                b"VP8 " if bytes.len() >= 30 && bytes[23..26] == [0x9d, 0x01, 0x2a] => {
+                    let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
+                    let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+                    (w > 0 && h > 0).then_some((w, h))
+                }
+                _ => None,
+            }
+        }
+        "jpg" | "jpeg" => {
+            if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+                return None;
+            }
+            let mut i = 2usize;
+            while i + 1 < bytes.len() {
+                while i < bytes.len() && bytes[i] != 0xFF {
+                    i += 1;
+                }
+                while i < bytes.len() && bytes[i] == 0xFF {
+                    i += 1;
+                }
+                if i >= bytes.len() {
+                    break;
+                }
+                let marker = bytes[i];
+                i += 1;
+                if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
+                    if marker == 0xD9 {
+                        break;
+                    }
+                    continue;
+                }
+                if marker == 0xDA || i + 1 >= bytes.len() {
+                    break;
+                }
+                let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+                if seg_len < 2 || i + seg_len > bytes.len() {
+                    break;
+                }
+                if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) && seg_len >= 7 {
+                    let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+                    let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+                    return (w > 0 && h > 0).then_some((w, h));
+                }
+                i += seg_len;
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn fit_image_rect(x: i64, y: i64, cx: i64, cy: i64, dims: Option<(u32, u32)>) -> (i64, i64, i64, i64) {
+    let Some((w, h)) = dims else {
+        return (x, y, cx, cy);
+    };
+    if w == 0 || h == 0 || cx <= 0 || cy <= 0 {
+        return (x, y, cx, cy);
+    }
+    let scale = (cx as f64 / f64::from(w)).min(cy as f64 / f64::from(h));
+    let fit_cx = (f64::from(w) * scale).round().clamp(1.0, cx as f64) as i64;
+    let fit_cy = (f64::from(h) * scale).round().clamp(1.0, cy as f64) as i64;
+    let fit_x = x + (cx - fit_cx) / 2;
+    let fit_y = y + (cy - fit_cy) / 2;
+    (fit_x, fit_y, fit_cx, fit_cy)
+}
+
 fn resolve_embeddable_image(
     src: &str,
     workspace_root: Option<&Path>,
 ) -> Option<(&'static str, Vec<u8>)> {
     let trimmed = src.trim();
     if let Some(rest) = trimmed.strip_prefix("data:image/") {
-        let (mime_part, b64) = rest.split_once(";base64,")?;
-        let ext = match mime_part.to_ascii_lowercase().as_str() {
+        let (meta_part, b64) = rest.split_once(",")?;
+        let mut parts = meta_part.split(';');
+        let mime_sub = parts.next()?.trim().to_ascii_lowercase();
+        if !parts.any(|p| p.trim().eq_ignore_ascii_case("base64")) {
+            return None;
+        }
+        let ext = match mime_sub.as_str() {
             "jpeg" | "jpg" => "jpg",
             "gif" => "gif",
             "png" => "png",
@@ -486,7 +742,8 @@ fn resolve_embeddable_image(
             // inline images fall back to the text placeholder path instead.
             _ => return None,
         };
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+        let cleaned: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(cleaned).ok()?;
         return Some((ext, bytes));
     }
     // No workspace root means no local filesystem access at all (only inline data URLs).
@@ -554,13 +811,52 @@ fn pptx_box(style: &SlideBlockStyle, dark: bool, header: bool) -> (&'static str,
     (geom, format!(r#"{fill}<a:ln w="19050">{line}{end}</a:ln>"#))
 }
 
+#[cfg(test)]
 fn render_pptx_paragraphs(md: &str, font_scale: f32) -> String {
     styled_paragraphs(md, font_scale, &SlideBlockStyle::default(), false)
 }
 
-fn push_slide_run(out: &mut String, shown: &str, size: i32, style: &SlideBlockStyle, dark: bool) {
+fn render_table_cell_paragraphs(cell: &str, size: i32, bold: bool, default_ink: &str, dark: bool) -> String {
+    let mut base = SlideBlockStyle::default();
+    if bold {
+        base.bold = Some(true);
+    }
+    let mut out = String::new();
+    for line in cell.split('\n') {
+        let trimmed = line.trim();
+        out.push_str("<a:p>");
+        if trimmed.is_empty() {
+            out.push_str(&format!(
+                r#"<a:r><a:rPr lang="zh-CN" sz="{size}"{}><a:solidFill><a:srgbClr val="{default_ink}"/></a:solidFill></a:rPr><a:t></a:t></a:r>"#,
+                if bold { r#" b="1""# } else { "" }
+            ));
+        } else {
+            let mut runs = Vec::new();
+            slide_runs(trimmed, &base, 0, None, &mut runs);
+            for (run_text, run_style, _) in runs {
+                push_slide_run_with_ink(&mut out, &xml_escape(run_text), size, &run_style, default_ink, dark);
+            }
+        }
+        out.push_str("</a:p>");
+    }
+    out
+}
+
+fn push_slide_run_with_ink(
+    out: &mut String,
+    shown: &str,
+    size: i32,
+    style: &SlideBlockStyle,
+    default_ink: &str,
+    dark: bool,
+) {
+    let safe_size = size.clamp(100, 400_000);
     let b_attr = if style.bold == Some(true) { r#" b="1""# } else { "" };
-    let (_, _, ink) = slide_colors(style.ink.as_deref(), dark);
+    let ink = if style.ink.is_some() {
+        slide_colors(style.ink.as_deref(), dark).2
+    } else {
+        default_ink
+    };
     let mut attrs = String::new();
     if style.italic == Some(true) { attrs.push_str(r#" i="1""#); }
     if style.underline == Some(true) { attrs.push_str(r#" u="sng""#); }
@@ -578,7 +874,7 @@ fn push_slide_run(out: &mut String, shown: &str, size: i32, style: &SlideBlockSt
         extras.push_str(&format!(r#"<a:latin typeface="{face}"/><a:ea typeface="{face}"/>"#));
     }
     out.push_str(&format!(
-        r#"<a:r><a:rPr lang="zh-CN" sz="{size}"{b_attr}{attrs}><a:solidFill><a:srgbClr val="{ink}"/></a:solidFill>{extras}</a:rPr><a:t>{shown}</a:t></a:r>"#,
+        r#"<a:r><a:rPr lang="zh-CN" sz="{safe_size}"{b_attr}{attrs}><a:solidFill><a:srgbClr val="{ink}"/></a:solidFill>{extras}</a:rPr><a:t>{shown}</a:t></a:r>"#,
     ));
 }
 
@@ -593,6 +889,12 @@ fn slide_runs<'a>(text: &'a str, style: &SlideBlockStyle, depth: usize, size: Op
     for (pos, ch) in text.char_indices() {
         if pos < skip { continue; }
         let rest = &text[pos..];
+        if ch == '$' && rest.starts_with("$$") {
+            if let Some(end) = rest[2..].find("$$") {
+                skip = pos + end + 4;
+                continue;
+            }
+        }
         if matches!(ch, '$' | '\u{60}') {
             if let Some(end) = rest[1..].find(ch) { skip = pos + end + 2; }
             continue;
@@ -659,6 +961,17 @@ fn slide_runs<'a>(text: &'a str, style: &SlideBlockStyle, depth: usize, size: Op
 }
 
 fn styled_paragraphs(md: &str, font_scale: f32, style: &SlideBlockStyle, dark: bool) -> String {
+    let default_ink = slide_colors(None, dark).2;
+    styled_paragraphs_with_default_ink(md, font_scale, style, default_ink, dark)
+}
+
+fn styled_paragraphs_with_default_ink(
+    md: &str,
+    font_scale: f32,
+    style: &SlideBlockStyle,
+    default_ink: &str,
+    dark: bool,
+) -> String {
     let scale = font_scale.clamp(0.32, 8.0);
     let mut out = String::new();
     let mut base = style.clone();
@@ -673,16 +986,18 @@ fn styled_paragraphs(md: &str, font_scale: f32, style: &SlideBlockStyle, dark: b
         if trimmed.is_empty() {
             continue;
         }
-        let (base_size, bold, bullet, text) = if let Some(rest) = trimmed.strip_prefix("# ") {
-            (2800.0, true, false, rest)
+        let (base_size, bold, prefix, text) = if let Some(rest) = trimmed.strip_prefix("# ") {
+            (2800.0, true, "", rest)
         } else if let Some(rest) = trimmed.strip_prefix("## ") {
-            (2200.0, true, false, rest)
+            (2200.0, true, "", rest)
         } else if let Some(rest) = trimmed.strip_prefix("### ") {
-            (1800.0, true, false, rest)
-        } else if let Some(rest) = trimmed.strip_prefix("- ") {
-            (1500.0, false, true, rest)
+            (1800.0, true, "", rest)
+        } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+            (1500.0, false, "• ", rest)
+        } else if let Some(rest) = trimmed.strip_prefix("> ") {
+            (1450.0, false, "▎ ", rest)
         } else {
-            (1500.0, false, false, trimmed)
+            (1500.0, false, "", trimmed)
         };
         let paragraph = ranges.iter().skip(index).find(|r| r.start < offset && r.end > line_start);
         let align = match paragraph.and_then(|r| r.align.as_deref()).or(style.align.as_deref()) {
@@ -694,7 +1009,6 @@ fn styled_paragraphs(md: &str, font_scale: f32, style: &SlideBlockStyle, dark: b
         };
         let margin = u32::from(paragraph.and_then(|r| r.indent).or(style.indent).unwrap_or(0).min(8)) * 190_500;
         let size = (base_size * scale).round() as i32;
-        let prefix = if bullet { "• " } else { "" };
         out.push_str(&format!(r#"<a:p><a:pPr algn="{align}" marL="{margin}"/>"#));
         let mut line_style = base.clone();
         line_style.bold = Some(bold || style.bold == Some(true));
@@ -733,7 +1047,7 @@ fn styled_paragraphs(md: &str, font_scale: f32, style: &SlideBlockStyle, dark: b
                     format.shadow = r.shadow.or(format.shadow);
                 }
                 let shown = format!("{}{}", bullet_prefix, xml_escape(&run_text[part..end]));
-                push_slide_run(&mut out, &shown, local_size, &format, dark);
+                push_slide_run_with_ink(&mut out, &shown, local_size, &format, default_ink, dark);
                 bullet_prefix = "";
                 part = end;
             }
@@ -741,7 +1055,7 @@ fn styled_paragraphs(md: &str, font_scale: f32, style: &SlideBlockStyle, dark: b
         out.push_str("</a:p>");
     }
     if out.is_empty() {
-        out.push_str("<a:p/>");
+        out.push_str(r#"<a:p><a:endParaRPr lang="zh-CN"/></a:p>"#);
     }
     out
 }
@@ -1403,5 +1717,148 @@ mod tests {
             .collect();
         assert_eq!(ids.len(), doc.cards.len(), "one unique Mermaid node per card: {mmd}");
         assert!(!mmd.contains("n____["), "Chinese ids must not all collapse to n____");
+    }
+
+    #[test]
+    fn pptx_emits_powerpoint_valid_ooxml_theme_notes_master_callout_table_and_aspect_image() {
+        // Real valid 200x100 cobalt PNG to verify both PowerPoint media decoding and 2:1 aspect-fit rect.
+        let png_url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAABkCAIAAABM5OhcAAABG0lEQVR4nO3SQQkAIADAQFOZxWq2tYRDkIMLsMfGXBuuG88L+JKxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLxAEKywwnN/Q9UwAAAABJRU5ErkJggg==".to_string();
+        let deck = SlideDeck {
+            id: "deck-ooxml".into(),
+            title: "OOXML 严格校验".into(),
+            theme: Some("dark".into()),
+            frames: vec![SlideFrame {
+                hidden: false,
+                animations: None,
+                transition: None,
+                id: "f1".into(),
+                title: "第一页".into(),
+                notes: Some("第一句讲稿。\n第二句讲稿。".into()),
+                blocks: vec![
+                    SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
+                        id: "b-text".into(),
+                        x: 80.0,
+                        y: 60.0,
+                        width: 800.0,
+                        height: 240.0,
+                        reveal_order: 0,
+                        reveal_effect: None,
+                        font_scale: None,
+                        content: SlideBlockContent::Text {
+                            markdown: "# 标题\n* 要点一\n> 引用：$$a * b * c$$".into(),
+                        },
+                    },
+                    SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
+                        id: "b-callout".into(),
+                        x: 80.0,
+                        y: 340.0,
+                        width: 800.0,
+                        height: 260.0,
+                        reveal_order: 1,
+                        reveal_effect: None,
+                        font_scale: None,
+                        content: SlideBlockContent::Callout {
+                            title: "**关键结论**".into(),
+                            body: "暗色主题下文字必须高对比".into(),
+                            tone: "cobalt".into(),
+                        },
+                    },
+                    SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
+                        id: "b-table".into(),
+                        x: 940.0,
+                        y: 60.0,
+                        width: 900.0,
+                        height: 360.0,
+                        reveal_order: 2,
+                        reveal_effect: None,
+                        font_scale: None,
+                        content: SlideBlockContent::Table {
+                            headers: vec!["列1".into()],
+                            rows: vec![vec!["**加粗**".into(), "第2列".into(), "第3列".into()]],
+                        },
+                    },
+                    SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
+                        id: "b-img".into(),
+                        x: 940.0,
+                        y: 460.0,
+                        width: 600.0,
+                        height: 600.0,
+                        reveal_order: 3,
+                        reveal_effect: None,
+                        font_scale: None,
+                        content: SlideBlockContent::Image {
+                            src: png_url,
+                            caption: Some("   ".into()),
+                        },
+                    },
+                ],
+            }],
+        };
+
+        let bytes = export_slide_deck_pptx(&deck).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+
+        let mut read_part = |name: &str| {
+            let mut s = String::new();
+            archive.by_name(name).unwrap_or_else(|e| panic!("missing {name}: {e}")).read_to_string(&mut s).unwrap();
+            s
+        };
+
+        // 1. Theme fmtScheme must have >= 3 items in every list (PowerPoint rejects fewer as corrupt).
+        let theme1 = read_part("ppt/theme/theme1.xml");
+        assert!(theme1.matches("<a:effectStyle>").count() >= 3);
+        assert!(theme1.matches("<a:ln w=").count() >= 3);
+        assert!(theme1.contains("<a:objectDefaults/>"));
+
+        // 2. NotesMaster + dedicated theme2.xml must exist when speaker notes are present.
+        let types = read_part("[Content_Types].xml");
+        assert!(types.contains("/ppt/notesMasters/notesMaster1.xml"));
+        assert!(types.contains("/ppt/theme/theme2.xml"));
+        let pres = read_part("ppt/presentation.xml");
+        assert!(pres.contains("<p:notesMasterIdLst>"));
+        let nm_rels = read_part("ppt/notesMasters/_rels/notesMaster1.xml.rels");
+        assert!(nm_rels.contains("../theme/theme2.xml"));
+        let _theme2 = read_part("ppt/theme/theme2.xml");
+        let ns_rels = read_part("ppt/notesSlides/_rels/notesSlide1.xml.rels");
+        assert!(ns_rels.contains("../notesMasters/notesMaster1.xml"));
+        assert!(ns_rels.contains("../slides/slide1.xml"));
+        let ns_xml = read_part("ppt/notesSlides/notesSlide1.xml");
+        assert!(ns_xml.contains("<a:t>第一句讲稿。</a:t>"));
+        assert!(ns_xml.contains("<a:t>第二句讲稿。</a:t>"));
+        assert!(ns_xml.contains("<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>"));
+
+        // 3. Slide XML: no invalid spcAft attribute, dark callout/table colors, 3-column table,
+        //    display math $$...$$ protected from italic parsing, aspect-preserved 2:1 image, no empty caption.
+        let slide1 = read_part("ppt/slides/slide1.xml");
+        assert!(!slide1.contains(r#"spcAft=""#), "spcAft must be an element, not an attribute");
+        assert!(slide1.contains(r#"<a:spcAft><a:spcPts val="600"/></a:spcAft>"#));
+        assert!(slide1.contains("<a:normAutofit/>"));
+        assert!(slide1.contains("<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>"));
+        assert!(slide1.contains("$$a * b * c$$"));
+        assert!(slide1.contains("• 要点一"));
+        assert!(slide1.contains("▎ 引用："));
+        assert!(slide1.contains("1E2941"), "dark cobalt callout background");
+        assert!(slide1.contains("222A3D"), "dark table header background");
+        assert!(slide1.contains("第3列"), "rows wider than headers must not be truncated");
+        assert!(slide1.contains(r#"<a:t>加粗</a:t>"#) && !slide1.contains("**加粗**"));
+        assert!(!slide1.contains("Caption "), "whitespace-only caption must not emit a caption textbox");
+        // 200x100 image inside a 600x600 square box (3810000x3810000 EMU) should fit as 3810000x1905000 EMU.
+        assert!(slide1.contains(r#"<a:ext cx="3810000" cy="1905000"/>"#), "2:1 PNG must preserve aspect ratio: {slide1}");
     }
 }

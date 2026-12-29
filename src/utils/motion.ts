@@ -211,17 +211,34 @@ export function useFreshIds(ids: readonly string[]): ReadonlySet<string> {
   return reduced || settledSignature === signature ? EMPTY_FRESH_IDS : cacheRef.current.fresh;
 }
 
+const captureFreezeCounts = new WeakMap<Element, { depth: number; previous: string | null }>();
+
 /** Marks a DOM subtree as a screenshot/export surface so CSS motion freezes. */
-export async function withMotionFrozen<T>(task: () => Promise<T>): Promise<T> {
-  const root = typeof document !== 'undefined' ? document.documentElement : null;
+export async function withMotionFrozen<T>(
+  task: () => Promise<T>,
+  target?: Element | null,
+): Promise<T> {
+  const root = target ?? (typeof document !== 'undefined' ? document.documentElement : null);
   if (!root) return task();
-  const previous = root.getAttribute('data-jj-capturing');
-  root.setAttribute('data-jj-capturing', '');
+  const state = captureFreezeCounts.get(root);
+  if (state) {
+    state.depth += 1;
+  } else {
+    captureFreezeCounts.set(root, { depth: 1, previous: root.getAttribute('data-jj-capturing') });
+    root.setAttribute('data-jj-capturing', '');
+  }
   try {
     return await task();
   } finally {
-    if (previous === null) root.removeAttribute('data-jj-capturing');
-    else root.setAttribute('data-jj-capturing', previous);
+    const current = captureFreezeCounts.get(root);
+    if (current) {
+      current.depth -= 1;
+      if (current.depth <= 0) {
+        captureFreezeCounts.delete(root);
+        if (current.previous === null) root.removeAttribute('data-jj-capturing');
+        else root.setAttribute('data-jj-capturing', current.previous);
+      }
+    }
   }
 }
 

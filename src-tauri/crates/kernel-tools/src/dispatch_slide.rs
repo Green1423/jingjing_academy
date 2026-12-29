@@ -116,6 +116,7 @@ pub(super) async fn set_frame_animations(
     let count = animations.len();
     doc.slide_deck.frames[index].animations = Some(animations);
     doc.revision += 1;
+    doc.sync_active_session_stage();
     Ok(DispatchOutput::step(
         format!("第 {} 页已更新为 {count} 个动画，讲稿、版式和 Step 保持不变。", index + 1),
         Some(StudyUiEffect::CanvasMutated { document: doc.clone(), focus_target_id: None }),
@@ -515,6 +516,7 @@ pub(super) async fn upsert_block(
 
     let wf = render_slide_wireframe(frame);
     doc.revision += 1;
+    doc.sync_active_session_stage();
     let snapshot_doc = doc.clone();
     drop(doc);
     ctx.current_focus.write().await.target_card_id = Some(block_id.clone());
@@ -933,6 +935,7 @@ pub(super) async fn remove_block(args: &Value, ctx: &StudyToolContext) -> Result
         cues.retain(|a| a.block_id != block && a.source_id.as_ref() != Some(&block));
     }
     doc.revision += 1;
+    doc.sync_active_session_stage();
     let document = doc.clone();
     drop(doc);
     let mut focus = ctx.current_focus.write().await;

@@ -24,6 +24,7 @@ import { useFileDropTarget } from '@/components/useFileDropTarget';
 import { useRunningIndicatorKeys } from '@/hooks/useRunningIndicatorKeys';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
+import { buildTopicLaunchPrompt } from '@/utils/progress';
 
 /**
  * Gemini-inspired Notebook Entry Hub:
@@ -40,6 +41,7 @@ export const NotebookHubView: React.FC = () => {
     docSources,
     docSchedules,
     docTopics,
+    docTeachingRequirements,
     docFocusLessons,
     conciergeSessions,
     activeConciergeSessionId,
@@ -74,6 +76,7 @@ export const NotebookHubView: React.FC = () => {
       docSources: s.doc.sources,
       docSchedules: s.doc.schedules,
       docTopics: s.doc.topics,
+      docTeachingRequirements: s.doc.teachingRequirements,
       docFocusLessons: s.doc.focusLessons,
       conciergeSessions: s.doc.conciergeSessions,
       activeConciergeSessionId: s.doc.activeConciergeSessionId,
@@ -252,12 +255,13 @@ export const NotebookHubView: React.FC = () => {
           {/* "你的进度" Section */}
           <ProgressSection
             topics={docTopics}
+            teachingRequirements={docTeachingRequirements}
             conciergeRunning={conciergeRunning}
             onInitialize={handleInitializeHub}
-            onStartTopic={(title) =>
+            onStartTopic={(topic) =>
               void startOrOpenSession(
-                title,
-                `请带我学习「${title}」，帮我掌握核心内容并检验我是否真正理解。`,
+                topic.title,
+                buildTopicLaunchPrompt(topic, docTeachingRequirements),
               )
             }
           />

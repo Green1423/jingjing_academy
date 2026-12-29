@@ -474,17 +474,71 @@
             .execute_one(
                 "tc-ov",
                 "notebook_update_overview",
-                r#"{"topics":[{"title":"极限与连续","total":4,"status":"not-started"}],"focusLessons":[{"category":"基础","title":"ε-δ 语言直觉","prompt":"带我理解极限的 ε-δ 定义"}]}"#,
+                r#"{"teachingRequirements":"结合教材例题并多做易错点辨析","topics":[{"id":"t-1","title":"极限与连续","total":4,"status":"not-started","teachingRequirements":"重点掌握 ε-δ 语言与连续性判定"}],"focusLessons":[{"category":"基础","title":"ε-δ 语言直觉","prompt":"带我理解极限的 ε-δ 定义"}]}"#,
                 &ctx,
             )
             .await;
 
         assert!(!out.is_error);
-        let d = ctx.document.read().await;
-        assert_eq!(d.topics.len(), 1);
-        assert_eq!(d.topics[0].title, "极限与连续");
-        assert_eq!(d.focus_lessons.len(), 1);
-        assert_eq!(d.focus_lessons[0].title, "ε-δ 语言直觉");
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.teaching_requirements.as_deref(), Some("结合教材例题并多做易错点辨析"));
+            assert_eq!(d.topics.len(), 1);
+            assert_eq!(d.topics[0].title, "极限与连续");
+            assert_eq!(
+                d.topics[0].teaching_requirements.as_deref(),
+                Some("重点掌握 ε-δ 语言与连续性判定")
+            );
+            assert_eq!(d.focus_lessons.len(), 1);
+            assert_eq!(d.focus_lessons[0].title, "ε-δ 语言直觉");
+        }
+
+        // Progress sync omitting teachingRequirements must preserve existing requirements.
+        let out_sync = engine
+            .execute_one(
+                "tc-ov-sync",
+                "notebook_update_overview",
+                r#"{"topics":[{"id":"t-1","title":"极限与连续","completed":2,"total":4,"status":"needs-work"}]}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!out_sync.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.teaching_requirements.as_deref(), Some("结合教材例题并多做易错点辨析"));
+            assert_eq!(d.topics[0].completed, 2);
+            assert_eq!(
+                d.topics[0].teaching_requirements.as_deref(),
+                Some("重点掌握 ε-δ 语言与连续性判定")
+            );
+        }
+
+        // Scripted lecture order in teachingRequirements must still be rejected by directive guard.
+        let out_bad = engine
+            .execute_one(
+                "tc-ov-bad",
+                "notebook_update_overview",
+                r#"{"topics":[{"id":"t-1","title":"极限与连续","teachingRequirements":"先讲定义，再讲例题"}]}"#,
+                &ctx,
+            )
+            .await;
+        assert!(out_bad.is_error);
+
+        // Explicit empty string clears teachingRequirements.
+        let out_clear = engine
+            .execute_one(
+                "tc-ov-clear",
+                "notebook_update_overview",
+                r#"{"teachingRequirements":"","topics":[{"id":"t-1","title":"极限与连续","completed":2,"total":4,"status":"needs-work","teachingRequirements":""}]}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!out_clear.is_error);
+        {
+            let d = ctx.document.read().await;
+            assert_eq!(d.teaching_requirements, None);
+            assert_eq!(d.topics[0].teaching_requirements, None);
+        }
         let _ = std::fs::remove_dir_all(tmp);
     }
 

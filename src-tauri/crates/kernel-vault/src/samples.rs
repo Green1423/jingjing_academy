@@ -329,6 +329,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
         pin_tags: demo_pins,
         ink_strokes: vec![],
         math_board: None,
+        teaching_requirements: None,
         topics: vec![
             TopicProgress {
                 id: "ai-t1".into(),
@@ -336,6 +337,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                 completed: 2,
                 total: 2,
                 status: "strong".into(),
+                teaching_requirements: None,
             },
             TopicProgress {
                 id: "ai-t2".into(),
@@ -343,6 +345,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                 completed: 0,
                 total: 3,
                 status: "not-started".into(),
+                teaching_requirements: None,
             },
             TopicProgress {
                 id: "ai-t3".into(),
@@ -350,6 +353,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                 completed: 0,
                 total: 2,
                 status: "not-started".into(),
+                teaching_requirements: None,
             },
         ],
         focus_lessons: vec![

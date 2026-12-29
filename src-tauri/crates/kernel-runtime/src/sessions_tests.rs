@@ -1225,6 +1225,7 @@
             completed,
             total: 10,
             status: "not-started".into(),
+            teaching_requirements: None,
         };
         let base = vec![topic("A", 1), topic("B", 2), topic("C", 3), topic("D", 4), topic("E", 5)];
         let live = vec![topic("A", 9), topic("B", 2), topic("D", 4), topic("U", 5), topic("E", 5)];

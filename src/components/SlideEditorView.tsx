@@ -405,10 +405,10 @@ export const SlideEditorView: React.FC = () => {
 
   const handleExport = async (fmt: 'pptx' | 'pdf') => {
     try {
-      const res = await exportArtifactWithDialog(
-        fmt,
-        slideDeck.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_'),
-      );
+      const safeName =
+        slideDeck.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '') ||
+        'slide-deck';
+      const res = await exportArtifactWithDialog(fmt, safeName);
       if (res) showToast(`Slide 已导出：${res}`);
     } catch (e) {
       showToast(`导出失败：${String(e)}`);

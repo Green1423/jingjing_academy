@@ -20,6 +20,13 @@ import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { alignNarrationBeatTargets, narrationBeatsFromFocus, stripCompanionTags } from '@/utils/narration';
 import { rotateStepHistories } from '@/utils/stepHistories';
 import { slideReadiness } from '@/utils/slideReadiness';
+import {
+  buildLessonCompletionSyncSummary,
+  type FlashcardDeckSummary,
+  type GradedExamSummary,
+  type LabDeliverableSummary,
+  type NoteDeliverableSummary,
+} from '@/utils/lessonCompletionSync';
 import { isStepBranchSession } from '@/utils/sessionBranches';
 import { isGraphStepStage } from '@/utils/stepFlow';
 import { reconcileStepEditView } from '@/utils/stepEdit';
@@ -540,6 +547,65 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     };
 
     let turnFailed = false;
+    // Track Hub overview fields from turn start so concurrent System/Academic
+    // Concierge updates cannot be rolled back by a stale teaching-turn snapshot.
+    const snapshotOverviewBaseline = (d: CanvasDocument) => ({
+      title: d.title,
+      topicsSig: JSON.stringify(d.topics ?? []),
+      teachingRequirements: d.teachingRequirements ?? null,
+      focusLessonsSig: JSON.stringify(d.focusLessons ?? []),
+      schedulesSig: JSON.stringify(d.schedules ?? []),
+    });
+    const turnOverviewBase = snapshotOverviewBaseline(get().doc);
+    const mergeTurnOverviewFields = (liveDoc: CanvasDocument, incoming: CanvasDocument) => {
+      const nextTopicsSig = JSON.stringify(incoming.topics ?? []);
+      const nextFocusSig = JSON.stringify(incoming.focusLessons ?? []);
+      const nextSchedSig = JSON.stringify(incoming.schedules ?? []);
+      const nextTeachingReq = incoming.teachingRequirements ?? null;
+      const titleChanged = Boolean(incoming.title) && incoming.title !== turnOverviewBase.title;
+      const topicsChanged = nextTopicsSig !== turnOverviewBase.topicsSig;
+      const focusChanged = nextFocusSig !== turnOverviewBase.focusLessonsSig;
+      const schedChanged = nextSchedSig !== turnOverviewBase.schedulesSig;
+      const reqChanged = nextTeachingReq !== turnOverviewBase.teachingRequirements;
+      if (titleChanged) turnOverviewBase.title = incoming.title;
+      if (topicsChanged) turnOverviewBase.topicsSig = nextTopicsSig;
+      if (focusChanged) turnOverviewBase.focusLessonsSig = nextFocusSig;
+      if (schedChanged) turnOverviewBase.schedulesSig = nextSchedSig;
+      if (reqChanged) turnOverviewBase.teachingRequirements = nextTeachingReq;
+      return {
+        title: titleChanged ? incoming.title : liveDoc.title,
+        topics: topicsChanged ? (incoming.topics ?? liveDoc.topics) : liveDoc.topics,
+        teachingRequirements: reqChanged ? nextTeachingReq : (liveDoc.teachingRequirements ?? null),
+        focusLessons: focusChanged ? (incoming.focusLessons ?? liveDoc.focusLessons) : liveDoc.focusLessons,
+        schedules: schedChanged ? (incoming.schedules ?? liveDoc.schedules) : liveDoc.schedules,
+      };
+    };
+
+    // Track non-Step learning deliverables produced during this turn so Lab,
+    // Slide, Note, Flashcard deck creation, and AI Exam grading all trigger a
+    // System Concierge Hub overview refresh at turn end.
+    let overviewUpdatedInTurn = false;
+    const publishedLabs = new Map<string, LabDeliverableSummary>();
+    let lastTouchedLabId: string | null = null;
+    const publishedNotes: NoteDeliverableSummary[] = [];
+    let publishedFlashcardDeck: FlashcardDeckSummary | null = null;
+    const gradedExams: GradedExamSummary[] = [];
+    const recordLabDeliverable = (
+      labId: string,
+      title: string | null | undefined,
+      action: 'created' | 'updated',
+    ) => {
+      if (!labId) return;
+      const existing = publishedLabs.get(labId);
+      publishedLabs.set(labId, {
+        labId,
+        title: title?.trim() || existing?.title || null,
+        action: existing?.action === 'created' ? 'created' : action,
+        testPassed: existing?.testPassed ?? null,
+      });
+      lastTouchedLabId = labId;
+    };
+
     // CanvasMutated arrives before ToolFinished. Remember the specific published file,
     // but don't enter playback during tool calls or visual self-correction.
     let lastMutationSlideFile: string | undefined;
@@ -685,6 +751,73 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               const pending = get().pendingApproval;
               if (pending) get().expireCommandApproval(pending.requestId);
             }
+            // Track completion/deliverable tools across ALL sessions (including
+            // Lab creation/patching inside a mainline session with branches).
+            if (!ev.outcome.isError && get().doc.id === originNotebookId) {
+              const tName = ev.outcome.toolName;
+              const tContent = ev.outcome.content ?? '';
+              if (tName === 'notebook_update_overview') {
+                overviewUpdatedInTurn = true;
+              } else if (tName === 'lab_upsert' || tName === 'lab_patch') {
+                try {
+                  const parsed = JSON.parse(tContent) as { labId?: string; title?: string };
+                  if (parsed?.labId) {
+                    recordLabDeliverable(
+                      parsed.labId,
+                      parsed.title,
+                      tName === 'lab_upsert' ? 'created' : 'updated',
+                    );
+                  }
+                } catch {
+                  // Fallback: open-lab / lab-updated ui-effect also records the lab.
+                }
+              } else if (tName === 'lab_run_tests' && lastTouchedLabId) {
+                try {
+                  const parsed = JSON.parse(tContent) as { ok?: boolean };
+                  const entry = publishedLabs.get(lastTouchedLabId);
+                  if (entry && typeof parsed?.ok === 'boolean') {
+                    publishedLabs.set(lastTouchedLabId, { ...entry, testPassed: parsed.ok });
+                  }
+                } catch {
+                  // ignore non-JSON test report
+                }
+              } else if (tName === 'markdown_note_upsert') {
+                const match = tContent.match(/《([^》]+)》/);
+                const liveState = get();
+                const activeSess = (liveState.doc.sessions ?? []).find((s) => s.id === originSessionId);
+                const notesList = isViewingOrigin(liveState)
+                  ? liveState.doc.notes ?? []
+                  : activeSess?.stageData?.notes ?? [];
+                const activeNoteId = isViewingOrigin(liveState)
+                  ? liveState.doc.activeNoteId
+                  : activeSess?.stageData?.activeNoteId;
+                const fallbackTitle = notesList.find((n) => n.id === activeNoteId)?.fileName ?? null;
+                publishedNotes.push({
+                  title: match?.[1] ?? fallbackTitle,
+                  updated: tContent.includes('已更新'),
+                });
+              } else if (tName === 'flashcard_create_deck') {
+                const liveState = get();
+                const activeSess = (liveState.doc.sessions ?? []).find((s) => s.id === originSessionId);
+                const deck = isViewingOrigin(liveState)
+                  ? liveState.doc.flashcardDeck
+                  : activeSess?.stageData?.flashcardDeck;
+                const titleMatch = tContent.match(/《([^》]+)》/);
+                const countMatch = tContent.match(/共\s*(\d+)\s*张/);
+                publishedFlashcardDeck = {
+                  title: deck?.title ?? titleMatch?.[1] ?? null,
+                  cardCount: deck?.cards?.length ?? (countMatch ? Number(countMatch[1]) : null),
+                };
+              } else if (tName === 'exam_grade_submission') {
+                const titleMatch = tContent.match(/《([^》]+)》/);
+                const scoreMatch = tContent.match(/最终得分[：:]\s*([0-9.]+)\s*\/\s*([0-9.]+)/);
+                gradedExams.push({
+                  title: titleMatch?.[1] ?? null,
+                  totalScore: scoreMatch ? Number(scoreMatch[1]) : null,
+                  maxScore: scoreMatch ? Number(scoreMatch[2]) : null,
+                });
+              }
+            }
             // Only a successfully executed stage tool may infer or open an
             // artifact. Failed calls (for example mindmap_upsert_node while
             // still in CanvasStep) must not fabricate a file entry or switch
@@ -747,18 +880,18 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             if (get().doc.id === originNotebookId && isMainlineWithBranches(get().doc, originSessionId)) {
               if (eff.kind === 'canvas-mutated') {
                 const incoming = eff.document;
-                set(s => ({
-                  notebooks: s.notebooks.map(n => n.id === originNotebookId ? { ...n, title: incoming.title || n.title } : n),
-                  doc: {
-                    ...s.doc,
-                    title: incoming.title || s.doc.title,
-                    revision: Math.max(s.doc.revision, incoming.revision),
-                    topics: incoming.topics ?? s.doc.topics,
-                    focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
-                    schedules: incoming.schedules ?? s.doc.schedules,
-                    examPapers: incoming.examPapers ?? s.doc.examPapers,
-                  },
-                }));
+                set(s => {
+                  const overview = mergeTurnOverviewFields(s.doc, incoming);
+                  return {
+                    notebooks: s.notebooks.map(n => n.id === originNotebookId ? { ...n, title: overview.title || n.title } : n),
+                    doc: {
+                      ...s.doc,
+                      ...overview,
+                      revision: Math.max(s.doc.revision, incoming.revision),
+                      examPapers: incoming.examPapers ?? s.doc.examPapers,
+                    },
+                  };
+                });
                 break;
               }
               if (eff.kind !== 'teaching-branch-created' && eff.kind !== 'open-lab' && eff.kind !== 'lab-updated') break;
@@ -807,7 +940,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               }
               set((s) => {
                 if (s.doc.id !== originNotebookId) return {};
-                const updatedTitle = eff.document.title || s.doc.title;
+                const overview = mergeTurnOverviewFields(s.doc, eff.document);
+                const updatedTitle = overview.title || s.doc.title;
                 const originSessionNow = (s.doc.sessions ?? []).find(
                   (session) => session.id === originSessionId,
                 );
@@ -884,9 +1018,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                       branches: eff.document.branches,
                       pinTags: eff.document.pinTags ?? s.doc.pinTags,
                       inkStrokes: eff.document.inkStrokes ?? s.doc.inkStrokes ?? [],
-                      topics: eff.document.topics ?? s.doc.topics,
-                      focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
-                      schedules: eff.document.schedules ?? s.doc.schedules,
+                      topics: overview.topics,
+                      teachingRequirements: overview.teachingRequirements,
+                      focusLessons: overview.focusLessons,
+                      schedules: overview.schedules,
                     },
                     originSessionId,
                   );
@@ -912,9 +1047,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     ...s.doc,
                     title: updatedTitle,
                     revision: Math.max(s.doc.revision, eff.document.revision),
-                    topics: eff.document.topics ?? s.doc.topics,
-                    focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
-                    schedules: eff.document.schedules ?? s.doc.schedules,
+                    topics: overview.topics,
+                    teachingRequirements: overview.teachingRequirements,
+                    focusLessons: overview.focusLessons,
+                    schedules: overview.schedules,
                     examPapers: eff.document.examPapers ?? s.doc.examPapers ?? [],
                     sessions: (s.doc.sessions ?? []).map((sess) =>
                       sess.id === originSessionId
@@ -1238,9 +1374,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 get().showToast('本节讲解已完成 ✓');
               }
             } else if (eff.kind === 'open-lab') {
+              recordLabDeliverable(eff.labId, eff.title, 'created');
               if (isViewingOrigin(get()) && get().viewMode === 'session') get().openLab(eff.labId);
               else if (get().viewMode === 'lab') get().refreshLab(originNotebookId, eff.labId);
             } else if (eff.kind === 'lab-updated') {
+              recordLabDeliverable(eff.labId, null, 'updated');
               get().refreshLab(originNotebookId, eff.labId);
             } else if (eff.kind === 'open-stage') {
               const { doc } = get();
@@ -1490,18 +1628,35 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             clearPersistedTurnGates(Boolean(ev.handover));
             if (originSessionId && get().doc.id === originNotebookId) {
               void api.saveDocument(get().doc);
-              // Auto-activate System Concierge whenever a teaching session finishes a lesson!
-              if (completed) {
-                const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
-                const sessSteps = sess?.stageData?.steps ?? get().doc.steps;
-                const lastSummary =
-                  sessSteps[sessSteps.length - 1]?.summary ??
-                  get().focusBubble?.slice(0, 80) ??
-                  '已完成本节讲解';
-                void get().triggerSystemConciergeSync(
-                  `学习会话「${sess?.title ?? '专题讲解'}」（舞台：${sess?.activeStage ?? 'canvas'}）刚刚完成了本节全部讲解！收束摘要：${lastSummary}。请更新首页进度模块掌握状态与推荐课程。`,
-                  { sourceSessionId: originSessionId },
-                );
+              // Auto-activate System Concierge whenever a teaching session finishes a lesson
+              // or delivers a complete artifact (Slide whole-deck, Interactive Lab, Markdown
+              // Note, Flashcard deck, or AI-graded Exam).
+              const slideDeckPublished = Boolean(
+                firstSlide && stage && !isMainlineWithBranches(get().doc, originSessionId),
+              );
+              const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
+              const sessSteps = slideDeckPublished
+                ? stage!.steps
+                : (sess?.stageData?.steps ?? get().doc.steps);
+              const syncSummary = buildLessonCompletionSyncSummary({
+                overviewUpdatedInTurn,
+                completed,
+                slideDeckPublished,
+                labs: Array.from(publishedLabs.values()),
+                notes: publishedNotes,
+                flashcardDeck: publishedFlashcardDeck,
+                gradedExams,
+                sessionTitle: sess?.title,
+                activeStage: sess?.activeStage,
+                deckTitle: stage?.slideDeck.title,
+                slidePageCount: stage?.slideDeck.frames.length,
+                steps: sessSteps,
+                fallbackBubble: wasViewing ? get().focusBubble : (sess?.viewState?.focusBubble ?? null),
+              });
+              if (syncSummary) {
+                void get().triggerSystemConciergeSync(syncSummary, {
+                  sourceSessionId: originSessionId,
+                });
               }
             }
             break;

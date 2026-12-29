@@ -44,7 +44,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
     fmt: 'pptx' | 'xmind' | 'mm' | 'excalidraw' | 'svg' | 'mmd' | 'pdf',
   ) => {
     try {
-  const safeName = docTitle.replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+      const safeName = docTitle.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '') || (fmt === 'pptx' ? 'slide-deck' : 'export');
       const res = await exportArtifactWithDialog(fmt, safeName);
       if (res) showToast(`已导出：${res}`);
     } catch (e) {

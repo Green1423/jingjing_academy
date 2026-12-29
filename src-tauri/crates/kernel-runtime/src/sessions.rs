@@ -1023,6 +1023,11 @@ impl AcademyRuntime {
                 if turn_doc.title != base.title && !turn_doc.title.trim().is_empty() && doc.title == base.title {
                     doc.title = turn_doc.title.clone();
                 }
+                if turn_doc.teaching_requirements != base.teaching_requirements
+                    && doc.teaching_requirements == base.teaching_requirements
+                {
+                    doc.teaching_requirements = turn_doc.teaching_requirements.clone();
+                }
             }
             // Concierge tools may append sessions that did not exist in the live
             // notebook yet (notebook_create_session autoOpen:false). Merge by id
@@ -1119,8 +1124,16 @@ impl AcademyRuntime {
                 if turn_doc.title != base.title && !turn_doc.title.trim().is_empty() && doc.title == base.title {
                     doc.title = turn_doc.title.clone();
                 }
-            } else if !turn_doc.title.trim().is_empty() {
-                doc.title = turn_doc.title.clone();
+                if turn_doc.teaching_requirements != base.teaching_requirements
+                    && doc.teaching_requirements == base.teaching_requirements
+                {
+                    doc.teaching_requirements = turn_doc.teaching_requirements.clone();
+                }
+            } else {
+                if !turn_doc.title.trim().is_empty() {
+                    doc.title = turn_doc.title.clone();
+                }
+                doc.teaching_requirements = turn_doc.teaching_requirements.clone();
             }
             doc.topics = match base_doc {
                 Some(base) => merge_by_id(&base.topics, &doc.topics, &turn_doc.topics, |x| x.id.clone()),

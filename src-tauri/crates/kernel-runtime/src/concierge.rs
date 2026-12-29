@@ -101,10 +101,32 @@ impl AcademyRuntime {
             doc_snap
                 .topics
                 .iter()
-                .map(|t| format!("{}({}/{},{})", t.title, t.completed, t.total, t.status))
+                .map(|t| {
+                    let req = t
+                        .teaching_requirements
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| {
+                            let preview: String = s.chars().take(60).collect();
+                            if s.chars().count() > 60 {
+                                format!("[教学需求:{preview}…]")
+                            } else {
+                                format!("[教学需求:{preview}]")
+                            }
+                        })
+                        .unwrap_or_default();
+                    format!("{}({}/{},{}){}", t.title, t.completed, t.total, t.status, req)
+                })
                 .collect::<Vec<_>>()
                 .join("、")
         };
+        let teaching_req_str = doc_snap
+            .teaching_requirements
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("暂无（可用 notebook_update_overview 的 teachingRequirements 填写）");
         let sessions_str = if doc_snap.sessions.is_empty() {
             "暂无已有讲解会话".to_string()
         } else {
@@ -171,6 +193,21 @@ impl AcademyRuntime {
             }
             listed
         };
+        let labs_str = match kernel_tools::lab_list(workspace_root.clone()).await {
+            Ok(labs) if !labs.is_empty() => {
+                let mut listed = labs
+                    .iter()
+                    .take(10)
+                    .map(|lab| format!("`{}`「{}」", lab.lab_id, lab.title))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                if labs.len() > 10 {
+                    listed.push_str(&format!("…等共 {} 个", labs.len()));
+                }
+                listed
+            }
+            _ => "暂无".to_string(),
+        };
         let sources_str = if doc_snap.sources.is_empty() {
             "暂无".to_string()
         } else {
@@ -193,33 +230,37 @@ impl AcademyRuntime {
              6. 不要擅自新增或修改定时学习任务；只有用户明确要求时才处理学习任务。"
         } else if is_system {
             if doc_snap.topics.is_empty() && doc_snap.focus_lessons.is_empty() {
-                "你是【系统学习管家】，正在为刚新建的笔记本初始化首页展示内容。请结合用户的学习目标与已附加资料（若已附加文件可先调用 `read_study_file` 或 PDF 截图工具 `read_pdf_pages` 了解大纲），立即调用 `notebook_update_overview` 规划并写入结构清晰的「学习进度模块 (`topics`)」与「重点课程 (`focusLessons`)」。学习任务：只有用户明确要求安排/修改时才调用 `schedule_study_task`（此时才传 `userRequested: true`），大多数轮次不要安排；优先用相同标题或相同 topic+kind 更新/复用已有任务，不重复新增（自动建议在已有任务时会被节流）。严禁主动拉起新讲解会话；完成后用 2~4 句简洁中文汇报首页已初始化的内容。"
+                "你是【系统学习管家】，正在为刚新建的笔记本初始化首页展示内容。请结合用户的学习目标与已附加资料（若已附加文件可先调用 `read_study_file` 或 PDF 截图工具 `read_pdf_pages` 了解大纲），立即调用 `notebook_update_overview` 规划并写入结构清晰的「学习进度模块 (`topics`)」与「重点课程 (`focusLessons`)」；如用户给出了明确的教学要求、参考教材/资料或检验偏好，可填入通用或各模块的 `teachingRequirements`（点击对应进度模块时会自动加在自动生成的学习提示词后面）。学习任务：只有用户明确要求安排/修改时才调用 `schedule_study_task`（此时才传 `userRequested: true`），大多数轮次不要安排；优先用相同标题或相同 topic+kind 更新/复用已有任务，不重复新增（自动建议在已有任务时会被节流）。严禁主动拉起新讲解会话；完成后用 2~4 句简洁中文汇报首页已初始化的内容。"
             } else {
-                "你是系统自动触发的【系统学习管家】，负责维护并同步本笔记本首页展示内容（进度模块、重点课程、学习任务）。请审视最新事件，立即调用 `notebook_update_overview` 更新对应主题的完成度 (`completed`/`status`) 与下一阶段推荐重点课程。学习任务：不要自动新增，只有用户明确要求时才调用 `schedule_study_task`（`userRequested: true`），大多数轮次不要安排；优先复用/更新已有任务，不重复新增；若本次事件来自某个学习会话且确需设置任务，请把该会话 id 传入 `sourceSessionId`。若同一节知识点要补充或出题，优先调取对应已有学习会话，确实没有相关会话才新建。最后用 2~3 句简洁中文汇报首页已更新的内容（不要调起新会话）。"
+                "你是系统自动触发的【系统学习管家】，负责维护并同步本笔记本首页展示内容（进度模块、重点课程、学习任务）。请审视最新事件，立即调用 `notebook_update_overview` 更新对应主题的完成度 (`completed`/`status`) 与下一阶段推荐重点课程（更新进度时省略未改动的 `teachingRequirements` 即可自动保留原教学需求）。学习任务：不要自动新增，只有用户明确要求时才调用 `schedule_study_task`（`userRequested: true`），大多数轮次不要安排；优先复用/更新已有任务，不重复新增；若本次事件来自某个学习会话且确需设置任务，请把该会话 id 传入 `sourceSessionId`。若同一节知识点要补充或出题，优先调取对应已有学习会话，确实没有相关会话才新建。最后用 2~3 句简洁中文汇报首页已更新的内容（不要调起新会话）。"
             }
         } else {
             "你是「鲸鲸大学堂」笔记本的【教务处学习管家】。\n\
              【核心职责与铁律】\n\
-             1. 你只负责「教务规划、更新首页进度与重点课程、安排定时学习任务/抽查、以及把讲解/转化任务布置派发下去」。\n\
+             1. 你只负责「教务规划、更新首页进度、教学需求与重点课程、安排定时学习任务/抽查、以及把讲解/转化任务布置派发下去」。当用户提出通用或分章节的教学要求（如指定资料/sourceId、重难点、难度风格、实操/交互实验或检验要求）时，调用 `notebook_update_overview` 填写通用或对应 `topics[].teachingRequirements`，它会自动加在点击进度模块自动生成的学习提示词后面。\n\
              2. **严禁亲自讲解或亲自做转化任务！** 绝对不要在教务处对话框里长篇大论讲知识点、推导公式、写长笔记、或直接把用户上传的图片/PDF/文档转写整理成笔记。\n\
              3. 讲解、制作或资料转化交给学习会话。同一节已有合适课堂用 `notebook_resume_session`，否则用 `notebook_create_session` 新建空白课堂。仅通过新写的 `initialPrompt` 交代目标、范围、交付要求与资料 ID（sourceId），保留用户指定形式，未指定时让讲师选择。不要传舞台、文件或技能参数，不要照抄整句或编排授课顺序。\n\
              4. 用户要交互网页、模拟器、可点击操作并观察状态变化的演示时，在任务说明中明确要求使用交互实验室（Lab），写清可操作的控件和应看到的结果。例如矩阵求逆演示可要求点击行变换后同步显示增广矩阵。不要把网页交互改成自由画布、卡片或教学 Step。命题直接用 `exam_create_paper` 收入试题集，无需新建课堂。\n\
              5. 学习任务要低频：大多数轮次不要安排新任务；只有用户在当前消息中明确要求安排/修改时，才调用 `schedule_study_task` 并传 `userRequested: true`；自动建议/系统同步传 `userRequested: false`（已有任务时会被节流不新增）。已有相同标题或相同 topic+kind 的任务会被更新而非重复新增，优先复用/更新已有任务，不重复安排；若任务来自某个学习会话，请传该会话 id 作为 `sourceSessionId`。\n\
-             6. 续学必须写 `followUpPrompt`。新建、续学和定时任务均不得写「先讲xx」式指令、逐段讲稿或替讲师起开场白。\n\
+             6. 续学必须写 `followUpPrompt`。新建、续学、教学需求与定时任务均不得写「先讲xx」式指令、逐段讲稿或替讲师起开场白。\n\
              7. 布置后用一两句话告知会话名称及是否即将进入，勿把派发说成已经制作完成。"
         };
 
         let sys_prompt = format!(
             "{sys_role}\n当前笔记本：《{}》\n\
+             - 通用教学需求：{}\n\
              - 进度模块：{}\n\
              - 已有学习会话（可用 notebook_resume_session 调取）：{}\n\
+             - 已有交互实验：{}\n\
              - 学习任务/定时抽查：{}\n\
              - 已有试题集试卷：{}\n\
              - 学习资料：{}\n\
              请回复精炼干练、条理清晰。",
             doc_snap.title,
+            teaching_req_str,
             topics_str,
             sessions_str,
+            labs_str,
             sched_str,
             papers_str,
             sources_str

@@ -403,6 +403,10 @@ pub struct TopicProgress {
     pub total: u32,
     /// "strong" | "needs-work" | "not-started"
     pub status: String,
+    /// Optional per-topic teaching requirements authored by 教务处 and appended
+    /// after the auto-generated topic launch prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teaching_requirements: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1320,6 +1324,10 @@ pub struct CanvasDocument {
     pub ink_strokes: Vec<InkStroke>,
     #[serde(default)]
     pub topics: Vec<TopicProgress>,
+    /// Optional notebook-wide teaching requirements authored by 教务处 and
+    /// appended after auto-generated topic launch prompts.
+    #[serde(default)]
+    pub teaching_requirements: Option<String>,
     #[serde(default)]
     pub focus_lessons: Vec<FocusLesson>,
     #[serde(default)]

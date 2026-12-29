@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { summarizeProgress } from '../src/utils/progress.ts';
+import { buildTopicLaunchPrompt, summarizeProgress } from '../src/utils/progress.ts';
 import fs from 'node:fs';
 
 test('overall progress counts completed work even when topic status is needs-work', () => {
@@ -73,4 +73,46 @@ test('progress totals share one count-up animation loop instead of scheduling fo
   assert.match(body, /const next = safeTargets\.map\(\(target, index\) =>/);
   assert.match(component, /const \[shownPct, shownStrong, shownNeedsWork, shownRemaining\] = useCountUpMany\(/);
   assert.doesNotMatch(component, /\buseCountUp\b/);
+});
+
+test('buildTopicLaunchPrompt appends notebook-wide and per-topic teaching requirements after the default prompt', () => {
+  const base = '请带我学习「第6章：指针与引用」，帮我掌握核心内容并检验我是否真正理解。';
+  assert.equal(buildTopicLaunchPrompt({ title: '第6章：指针与引用' }), base);
+  assert.equal(buildTopicLaunchPrompt({ title: '第6章：指针与引用', teachingRequirements: '   ' }, ' '), base);
+
+  assert.equal(
+    buildTopicLaunchPrompt(
+      { title: '第6章：指针与引用' },
+      '结合已上传教材例题，偏考研难度。',
+    ),
+    `${base}\n\n【教务处教学需求】\n结合已上传教材例题，偏考研难度。`,
+  );
+
+  assert.equal(
+    buildTopicLaunchPrompt(
+      {
+        title: '第6章：指针与引用',
+        teachingRequirements: '重点用内存模型讲清 new/delete 与指针数组陷阱。',
+      },
+      '结合已上传教材例题，偏考研难度。',
+    ),
+    `${base}\n\n【教务处教学需求】\n结合已上传教材例题，偏考研难度。\n重点用内存模型讲清 new/delete 与指针数组陷阱。`,
+  );
+
+  // Deduplicates when notebook-wide and per-topic requirements are identical.
+  assert.equal(
+    buildTopicLaunchPrompt(
+      { title: '第6章：指针与引用', teachingRequirements: '多做代码易错点辨析' },
+      '多做代码易错点辨析',
+    ),
+    `${base}\n\n【教务处教学需求】\n多做代码易错点辨析`,
+  );
+
+  const hub = fs.readFileSync(new URL('../src/components/NotebookHubView.tsx', import.meta.url), 'utf8');
+  assert.match(hub, /buildTopicLaunchPrompt\(topic, docTeachingRequirements\)/);
+  const ctx = fs.readFileSync(
+    new URL('../src/components/contextmenu/resolveContextTarget.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(ctx, /buildTopicLaunchPrompt\(/);
 });

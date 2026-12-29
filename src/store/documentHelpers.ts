@@ -142,7 +142,7 @@ export function emptyNotebookDocument(): CanvasDocument {
     },
     slideDeck: { id: 'deck-empty', title: '演示文稿', frames: [] },
     examPapers: [], notes: [], steps: [], stepHistories: {}, branches: [],
-    pinTags: [], inkStrokes: [], topics: [], focusLessons: [], sources: [],
+    pinTags: [], inkStrokes: [], topics: [], teachingRequirements: null, focusLessons: [], sources: [],
     sessions: [], conciergeSessions: [], conciergeMessages: [], schedules: [],
     activeSessionId: null, activeNoteId: null, activeConciergeSessionId: null,
   };
@@ -726,6 +726,7 @@ export function normalizeDoc(input: CanvasDocument): CanvasDocument {
     pinTags: doc.pinTags ?? [],
     inkStrokes: doc.inkStrokes ?? [],
     topics: doc.topics ?? [],
+    teachingRequirements: doc.teachingRequirements ?? null,
     focusLessons: doc.focusLessons ?? [],
     sources: doc.sources ?? [],
     examPaper: null,

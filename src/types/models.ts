@@ -313,6 +313,8 @@ export interface TopicProgress {
   completed: number;
   total: number;
   status: 'strong' | 'needs-work' | 'not-started';
+  /** Optional per-topic teaching requirements authored by 教务处, appended after auto-generated topic launch prompts. */
+  teachingRequirements?: string | null;
 }
 
 export interface FocusLesson {
@@ -684,6 +686,8 @@ export interface CanvasDocument {
   pinTags: PinTag[];
   inkStrokes: InkStroke[];
   topics: TopicProgress[];
+  /** Optional notebook-wide teaching requirements authored by 教务处, appended after auto-generated topic launch prompts. */
+  teachingRequirements?: string | null;
   focusLessons: FocusLesson[];
   sources: NotebookSource[];
   sessions: StudySession[];

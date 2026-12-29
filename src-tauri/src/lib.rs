@@ -1101,42 +1101,50 @@ async fn export_artifact(
         }).await.map_err(|e| e.to_string())?;
     }
     let doc = state.runtime.get_document().await;
+    let workspace = if format == "pptx" {
+        state.vault.confined_notebook_workspace(&doc.id)
+    } else {
+        None
+    };
 
-    match format.as_str() {
-        "pptx" => {
-            // Slide image `src` values may come from imported notebooks, so local
-            // files are embedded only when they canonicalize inside this
-            // notebook's workspace (inline data: URLs keep working).
-            let workspace = state.vault.confined_notebook_workspace(&doc.id);
-            let deck = kernel_tools::slide_deck_for_export(doc);
-            let bytes = export_slide_deck_pptx_within(&deck, workspace.as_deref())
-                .map_err(|e| e.to_string())?;
-            write_export_bytes(&app, &output_path, &bytes)?;
+    tokio::task::spawn_blocking(move || {
+        match format.as_str() {
+            "pptx" => {
+                // Slide image `src` values may come from imported notebooks, so local
+                // files are embedded only when they canonicalize inside this
+                // notebook's workspace (inline data: URLs keep working).
+                let deck = kernel_tools::slide_deck_for_export(doc);
+                let bytes = export_slide_deck_pptx_within(&deck, workspace.as_deref())
+                    .map_err(|e| e.to_string())?;
+                write_export_bytes(&app, &output_path, &bytes)?;
+            }
+            "xmind" => {
+                let bytes = export_mindmap_xmind(&doc.mindmap).map_err(|e| e.to_string())?;
+                write_export_bytes(&app, &output_path, &bytes)?;
+            }
+            "mm" => {
+                let xml = export_mindmap_freemind(&doc.mindmap);
+                write_export_bytes(&app, &output_path, xml.as_bytes())?;
+            }
+            "excalidraw" => {
+                let json_str = export_canvas_excalidraw(&doc).map_err(|e| e.to_string())?;
+                write_export_bytes(&app, &output_path, json_str.as_bytes())?;
+            }
+            "svg" => {
+                let svg = export_canvas_svg(&doc);
+                write_export_bytes(&app, &output_path, svg.as_bytes())?;
+            }
+            "mmd" | "mermaid" => {
+                let mmd = export_canvas_mermaid(&doc);
+                write_export_bytes(&app, &output_path, mmd.as_bytes())?;
+            }
+            other => return Err(format!("Unsupported export format: {other}")),
         }
-        "xmind" => {
-            let bytes = export_mindmap_xmind(&doc.mindmap).map_err(|e| e.to_string())?;
-            write_export_bytes(&app, &output_path, &bytes)?;
-        }
-        "mm" => {
-            let xml = export_mindmap_freemind(&doc.mindmap);
-            write_export_bytes(&app, &output_path, xml.as_bytes())?;
-        }
-        "excalidraw" => {
-            let json_str = export_canvas_excalidraw(&doc).map_err(|e| e.to_string())?;
-            write_export_bytes(&app, &output_path, json_str.as_bytes())?;
-        }
-        "svg" => {
-            let svg = export_canvas_svg(&doc);
-            write_export_bytes(&app, &output_path, svg.as_bytes())?;
-        }
-        "mmd" | "mermaid" => {
-            let mmd = export_canvas_mermaid(&doc);
-            write_export_bytes(&app, &output_path, mmd.as_bytes())?;
-        }
-        other => return Err(format!("Unsupported export format: {other}")),
-    }
 
-    Ok(output_path)
+        Ok(output_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 const NOTEBOOK_BUNDLE_FORMAT: &str = "jingjing-academy-notebook";
@@ -1647,6 +1655,14 @@ fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
         "activeConciergeSessionId": doc.active_concierge_session_id,
         "workspaceSource": workspace_source,
     });
+    if let Some(ref req) = doc.teaching_requirements {
+        if !req.trim().is_empty() {
+            notebook_meta.as_object_mut().unwrap().insert(
+                "teachingRequirements".into(),
+                serde_json::Value::String(req.clone()),
+            );
+        }
+    }
     if !doc.concierge_messages.is_empty() {
         notebook_meta.as_object_mut().unwrap().insert(
             "conciergeMessages".into(),
@@ -2235,6 +2251,7 @@ fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
     for key in [
         "id",
         "title",
+        "teachingRequirements",
         "revision",
         "paperTheme",
         "paperPattern",

@@ -129,7 +129,7 @@ export async function renderMathBoardForInspect(input: unknown): Promise<VisualI
           scale: 1.5,
           ...(background ? { backgroundColor: background } : {}),
           timeout: 20000,
-        }));
+        }), host);
         dataUrl = canvas.toDataURL('image/png');
       } catch {
         dataUrl = await renderer.exportPng(1.5);

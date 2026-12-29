@@ -1,4 +1,5 @@
 import { selectedMathSource } from '../../utils/mathSelection.ts';
+import { buildTopicLaunchPrompt } from '../../utils/progress.ts';
 import type { CanvasDocument, MindmapNode, NotebookMeta, StageKind } from '@/types/models';
 import type { ContextTarget, ContextViewMode, ContextZone, SessionFileKind } from './types';
 
@@ -15,6 +16,7 @@ export interface ContextTargetData {
   sessionId: string | null;
   notebookId: string | null;
   focusLessonId: string | null;
+  topicId?: string | null;
   topicTitle: string | null;
   msgId: string | null;
   msgText: string;
@@ -90,6 +92,7 @@ export function readContextTargetData(target: HTMLElement): ContextTargetData {
     sessionId: sessEl?.dataset.ctxSessionId ?? null,
     notebookId: nbEl?.dataset.ctxNotebookId ?? null,
     focusLessonId: focusLessonEl?.dataset.ctxFocusLessonId ?? null,
+    topicId: topicEl?.dataset.ctxTopicId ?? null,
     topicTitle: topicEl?.dataset.ctxTopicTitle ?? null,
     msgId: msgEl?.dataset.ctxMsgId ?? null,
     msgText: msgEl?.dataset.ctxMsgText ?? '',
@@ -148,6 +151,7 @@ export function resolveContextTarget({
     sessionId,
     notebookId,
     focusLessonId,
+    topicId,
     topicTitle,
     msgId,
     msgText,
@@ -240,10 +244,16 @@ export function resolveContextTarget({
       prompt: lesson?.prompt || '',
     };
   } else if (topicTitle) {
+    const matchedTopic = (doc.topics ?? []).find(
+      (item) => (topicId && item.id === topicId) || item.title === topicTitle,
+    );
     resolved = {
       kind: 'topic',
-      title: topicTitle,
-      prompt: `请带我学习「${topicTitle}」，帮我掌握核心内容并检验我是否真正理解。`,
+      title: matchedTopic?.title || topicTitle,
+      prompt: buildTopicLaunchPrompt(
+        matchedTopic ?? { title: topicTitle },
+        doc.teachingRequirements,
+      ),
     };
   } else if (sessionId) {
     const sess = (doc.sessions ?? []).find((s) => s.id === sessionId);

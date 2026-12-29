@@ -4,12 +4,14 @@ mod materials;
 pub use materials::study_image_data_url;
 pub mod models;
 pub mod paths;
+pub mod pdf_pages;
 mod persistence;
 mod transaction;
 pub mod samples;
 mod skills_seed;
 
 pub use models::*;
+pub use pdf_pages::pdf_page_count;
 pub use samples::build_sample_transformer_notebook;
 
 use std::path::{Path, PathBuf};
@@ -99,6 +101,7 @@ impl VaultStore {
             ink_strokes: vec![],
             math_board: None,
             topics: vec![],
+            teaching_requirements: None,
             focus_lessons: vec![],
             sources: vec![],
             sessions: vec![],
@@ -211,6 +214,7 @@ impl VaultStore {
             notes: vec![],
             active_note_id: None,
             topics: vec![],
+            teaching_requirements: None,
             focus_lessons: vec![],
             sources: vec![],
             sessions: vec![],

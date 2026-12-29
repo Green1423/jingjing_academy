@@ -12,6 +12,18 @@ pub(super) async fn update_overview(
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    if let Some(req) = args.get("teachingRequirements").and_then(|v| v.as_str()).map(str::trim) {
+        validate_directive("teachingRequirements", Some(req))?;
+    }
+    if let Some(arr) = args.get("topics").and_then(|v| v.as_array()) {
+        for item in arr {
+            let req = item
+                .get("teachingRequirements")
+                .and_then(|v| v.as_str())
+                .map(str::trim);
+            validate_directive("topics.teachingRequirements", req)?;
+        }
+    }
     if let Some(arr) = args.get("focusLessons").and_then(|v| v.as_array()) {
         for item in arr {
             let prompt = item.get("prompt").and_then(|v| v.as_str()).map(str::trim);
@@ -22,15 +34,23 @@ pub(super) async fn update_overview(
     if let Some(new_title) = args.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
         doc.title = new_title.to_string();
     }
+    if args.as_object().is_some_and(|obj| obj.contains_key("teachingRequirements")) {
+        doc.teaching_requirements = args
+            .get("teachingRequirements")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+    }
     if let Some(arr) = args.get("topics").and_then(|v| v.as_array()) {
+        let existing_topics = doc.topics.clone();
         let mut parsed = Vec::new();
         for (idx, item) in arr.iter().enumerate() {
             let Some(title) = item.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) else {
                 continue;
             };
-            let id = item
-                .get("id")
-                .and_then(|v| v.as_str())
+            let explicit_id = item.get("id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+            let id = explicit_id
                 .map(String::from)
                 .unwrap_or_else(|| format!("topic-{}", idx + 1));
             let total = item.get("total").and_then(|v| v.as_u64()).unwrap_or(3).max(1) as u32;
@@ -41,12 +61,33 @@ pub(super) async fn update_overview(
                 .filter(|s| matches!(*s, "strong" | "needs-work" | "not-started"))
                 .unwrap_or("not-started")
                 .to_string();
+            // Explicit `teachingRequirements` updates or clears (empty/null); omitting it
+            // preserves the existing module's teaching requirements across progress syncs.
+            let teaching_requirements = if item
+                .as_object()
+                .is_some_and(|obj| obj.contains_key("teachingRequirements"))
+            {
+                item.get("teachingRequirements")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            } else {
+                existing_topics
+                    .iter()
+                    .find(|existing| {
+                        explicit_id.is_some_and(|eid| existing.id == eid)
+                            || existing.title == title
+                    })
+                    .and_then(|existing| existing.teaching_requirements.clone())
+            };
             parsed.push(TopicProgress {
                 id,
                 title: title.to_string(),
                 completed,
                 total,
                 status,
+                teaching_requirements,
             });
         }
         doc.topics = parsed;

@@ -22,7 +22,7 @@ async function captureSlideInspectDom(
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText =
-    'position:fixed;left:-12000px;top:0;width:1920px;height:1080px;pointer-events:none;z-index:-1;';
+    'position:fixed;left:-12000px;top:0;width:1920px;height:1080px;overflow:hidden;pointer-events:none;z-index:-1;';
   const [
     { domToCanvas },
     { renderSlideInspectMarkup },
@@ -43,7 +43,7 @@ async function captureSlideInspectDom(
       scale: 0.5,
       backgroundColor: VISUAL_INSPECT_COLORS.slideBackground,
       timeout: 20000,
-    }));
+    }), host);
     return canvas
       .toDataURL('image/png')
       .replace(/^data:image\/\w+;base64,/, '');

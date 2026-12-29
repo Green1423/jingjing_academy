@@ -554,6 +554,7 @@ pub fn execute_notebook_read_state(
         "notebookId": doc.id,
         "title": doc.title,
         "activeSessionId": doc.active_session_id,
+        "teachingRequirements": doc.teaching_requirements,
         "topics": doc.topics,
         "focusLessons": doc.focus_lessons,
         "sessions": sessions,

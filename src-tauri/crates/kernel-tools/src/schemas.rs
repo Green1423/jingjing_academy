@@ -110,11 +110,15 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "notebook_update_overview".into(),
-                description: "编写或更新当前笔记本首页的「学习进度模块 (topics)」与「重点课程 (focusLessons)」。在新建笔记本的初始会话中，应根据用户学习目标与已附加资料调用此工具规划首页内容。".into(),
+                description: "编写或更新当前笔记本首页的「学习进度模块 (topics)」、「教学需求 (teachingRequirements)」与「重点课程 (focusLessons)」。在新建笔记本的初始会话中，应根据用户学习目标与已附加资料调用此工具规划首页内容；填写入 `teachingRequirements`（全局或各 topic 专属）的教学需求会自动追加到用户点击进度模块时自动生成的学习提示词后面。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "title": { "type": "string", "description": "可选：更新笔记本标题" },
+                        "teachingRequirements": {
+                            "type": "string",
+                            "description": "可选：本笔记本通用的教务处教学需求（如指定教材与 sourceId、难度风格、实操/交互实验室要求、检验重点等），会自动加在用户点击进度模块自动生成的提示词后面；省略则保留原值，传空字符串可清空；只写目标、范围、要求与资料，不得预设开场白或讲授顺序"
+                        },
                         "topics": {
                             "type": "array",
                             "description": "学习进度主题模块列表（建议 3~5 项）",
@@ -125,7 +129,11 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                     "title": { "type": "string" },
                                     "completed": { "type": "integer" },
                                     "total": { "type": "integer" },
-                                    "status": { "type": "string", "enum": ["strong", "needs-work", "not-started"] }
+                                    "status": { "type": "string", "enum": ["strong", "needs-work", "not-started"] },
+                                    "teachingRequirements": {
+                                        "type": "string",
+                                        "description": "可选：该进度模块的专属教务处教学需求（如对应章节/页码/sourceId、重难点、交付或检验要求），点击该模块学习时会自动加在自动生成的提示词后面；省略则保留该模块原有需求，传空字符串可清空；不得预设开场白或讲授顺序"
+                                    }
                                 },
                                 "required": ["title"]
                             }
@@ -789,7 +797,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "read_study_file".into(),
-                description: "读取当前笔记本已导入的学习资料文件（支持按 sourceId 或文件名读取完整文本或指定行范围；若目标为 PDF 且含公式、图表或扫描图片，请优先搭配 `read_pdf_pages` 截图视觉精读）。".into(),
+                description: "读取当前笔记本已导入的学习资料文件（支持按 sourceId 或文件名读取完整文本或指定行范围；若目标为 PDF 会同时返回总页数，含公式、图表或扫描图片时请搭配 `read_pdf_pages` 截图视觉精读）。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

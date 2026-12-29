@@ -47,7 +47,7 @@ impl PrefetchSource {
                 d.step_histories.iter().flatten().filter(|(key, _)| Some(*key) != active_file).collect();
             serde_json::to_vec(&(
                 (&s.title, s.teaching_mode, s.active_stage, branch, &s.messages[..n]),
-                (&d.title, &d.sources, &d.topics, &d.schedules, &d.focus_lessons, &d.exam_papers),
+                (&d.title, &d.teaching_requirements, &d.sources, &d.topics, &d.schedules, &d.focus_lessons, &d.exam_papers),
                 (
                     &d.cards,
                     &d.edges,

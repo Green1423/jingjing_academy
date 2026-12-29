@@ -888,12 +888,21 @@ export async function exportArtifactWithDialog(
     }
     return `预览模式：将在桌面端导出 ${defaultName}.${format}`;
   }
+  const safeBaseName =
+    defaultName
+      .trim()
+      .replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 80) || (format === 'pptx' ? 'slide-deck' : 'export');
   const filter = EXPORT_FILTERS[format];
   const outputPath = await save({
-    defaultPath: `${defaultName}.${format}`,
+    defaultPath: `${safeBaseName}.${format}`,
     filters: filter ? [filter] : undefined,
   });
   if (!outputPath) return null;
+  if (format !== 'html') {
+    await flushDocumentSaves();
+  }
   return invoke<string>('export_artifact', { format, outputPath, html });
 }
 

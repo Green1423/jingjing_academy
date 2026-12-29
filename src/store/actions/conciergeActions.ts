@@ -29,6 +29,10 @@ import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
 import { mergeIncomingSessions } from '@/utils/conciergeSessionMerge';
+import {
+  coalesceQueuedSystemSyncs,
+  type QueuedSystemSyncItem,
+} from '@/utils/lessonCompletionSync';
 
 import { nextLaunches } from '@/api/turnDelivery';
 import { clearRecovery, newAttemptId, offerTurnRetry, reopenTurn, trackTurn, turnReply } from '../turnRecovery';
@@ -85,7 +89,12 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
   | 'deleteConciergeSession'
   | 'sendConciergePrompt'
   | 'triggerSystemConciergeSync'
-> => ({
+> => {
+  // Coalesce system sync requests that arrive while an earlier concierge-system
+  // run is already active (e.g., multiple teaching branches or Lab + Exam finishing).
+  const pendingSystemSyncs = new Map<string, QueuedSystemSyncItem[]>();
+
+  return {
   dismissSwarm: () => set({ activeSwarm: null }),
 
   startNewConciergeSession: () => {
@@ -421,11 +430,20 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               const incoming = ev.effect.document;
               set((s) => {
                 if (s.doc.id !== originNotebookId) return {};
+                const nextTitle = incoming.title || s.doc.title;
                 return {
+                  ...(s.notebooks
+                    ? {
+                        notebooks: s.notebooks.map((n) =>
+                          n.id === originNotebookId ? { ...n, title: nextTitle } : n,
+                        ),
+                      }
+                    : {}),
                   doc: {
                     ...s.doc,
-                    title: incoming.title || s.doc.title,
+                    title: nextTitle,
                     topics: incoming.topics ?? s.doc.topics,
+                    teachingRequirements: incoming.teachingRequirements ?? null,
                     focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                     schedules: incoming.schedules ?? s.doc.schedules,
                     examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
@@ -626,7 +644,19 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       : summary;
 
     const sysTurnKey = conciergeTurnKey(originNotebookId, sysId);
-    if (get().runningTurns[sysTurnKey]) return;
+    if (get().runningTurns[sysTurnKey]) {
+      const queue = pendingSystemSyncs.get(originNotebookId) ?? [];
+      queue.push({
+        summary,
+        sourceSessionId: opts?.sourceSessionId ?? null,
+        openInHub,
+        userDisplayText: opts?.userDisplayText,
+        toastOnDone: opts?.toastOnDone,
+        images: opts?.images,
+      });
+      pendingSystemSyncs.set(originNotebookId, queue.slice(-8));
+      return;
+    }
     if (openInHub && get().retryPrompt?.chat?.turnKey === sysTurnKey) get().clearRetry();
 
     // Ensure pinned System Concierge session exists inside `conciergeSessions` (never in left Sidebar!)
@@ -726,6 +756,11 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         const [saved] = await Promise.all([api.saveDocument(get().doc), api.flushDocumentSaves()]);
         if (!claim() || stopped) return;
         if (!saved) throw new Error('初始化消息保存失败，请重试');
+      } else {
+        // Ensure debounced stage/exam/flashcard/session saves have reached Rust
+        // before run_concierge_turn snapshots the notebook state.
+        await api.flushDocumentSaves();
+        if (stopped || get().doc.id !== originNotebookId) return;
       }
       await api.runConciergeTurn(
         summaryWithSource,
@@ -748,11 +783,20 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             const incoming = ev.effect.document;
             set((s) => {
               if (s.doc.id !== originNotebookId) return {};
+              const nextTitle = incoming.title || s.doc.title;
               return {
+                ...(s.notebooks
+                  ? {
+                      notebooks: s.notebooks.map((n) =>
+                        n.id === originNotebookId ? { ...n, title: nextTitle } : n,
+                      ),
+                    }
+                  : {}),
                 doc: {
                   ...s.doc,
-                  title: incoming.title || s.doc.title,
+                  title: nextTitle,
                   topics: incoming.topics ?? s.doc.topics,
+                  teachingRequirements: incoming.teachingRequirements ?? null,
                   focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                   schedules: incoming.schedules ?? s.doc.schedules,
                   examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
@@ -802,7 +846,10 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     } finally {
       progress?.dispose();
       deltaBatcher.flush();
-      if (stopped) return;
+      if (stopped) {
+        pendingSystemSyncs.delete(originNotebookId);
+        return;
+      }
       if (attempt.failed) {
         if (get().doc.id === originNotebookId) void api.saveDocument(get().doc);
         else if (recovery) reply.save(recovery);
@@ -817,6 +864,23 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           ...(viewingSys ? { conciergeRunning: false } : {}),
         };
       });
+      const queued = pendingSystemSyncs.get(originNotebookId);
+      if (queued && queued.length > 0) {
+        pendingSystemSyncs.delete(originNotebookId);
+        if (get().doc.id === originNotebookId) {
+          const merged = coalesceQueuedSystemSyncs(queued);
+          if (merged) {
+            void get().triggerSystemConciergeSync(merged.summary, {
+              sourceSessionId: merged.sourceSessionId,
+              openInHub: merged.openInHub,
+              userDisplayText: merged.userDisplayText,
+              toastOnDone: merged.toastOnDone,
+              images: merged.images,
+            });
+          }
+        }
+      }
     }
   },
-});
+  };
+};

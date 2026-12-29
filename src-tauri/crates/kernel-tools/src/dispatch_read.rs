@@ -147,18 +147,50 @@ pub(super) async fn read_study_file(
         }
     }
 
-    let pdf_hint = if src.kind == "pdf" {
-        "\n\n【PDF 视觉阅读提示】此资料为 PDF，纯文本可能丢失公式、图表或扫描页内容；请立即调用 `read_pdf_pages(sourceId, pages=[1, 2])` 获取高清页面截图直接识图精读！"
+    let is_pdf = src.kind == "pdf"
+        || src
+            .mime_type
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case("application/pdf"))
+        || safe_path
+            .as_deref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let pdf_total_pages = if is_pdf {
+        match safe_path.clone() {
+            Some(path) => tokio::task::spawn_blocking(move || kernel_vault::pdf_page_count(&path))
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        }
     } else {
-        ""
+        None
+    };
+
+    let pdf_pages_meta = pdf_total_pages
+        .map(|pages| format!(", 总页数={pages}"))
+        .unwrap_or_default();
+
+    let pdf_hint = if is_pdf {
+        match pdf_total_pages {
+            Some(pages) => format!(
+                "\n\n【PDF 视觉阅读提示】此资料为 PDF（共 {pages} 页，有效页码 1~{pages}），纯文本可能丢失公式、图表或扫描页内容；请立即调用 `read_pdf_pages(sourceId, pages=[1, 2])` 获取高清页面截图直接识图精读！"
+            ),
+            None => "\n\n【PDF 视觉阅读提示】此资料为 PDF，纯文本可能丢失公式、图表或扫描页内容；请立即调用 `read_pdf_pages(sourceId, pages=[1, 2])` 获取高清页面截图直接识图精读！".to_string(),
+        }
+    } else {
+        String::new()
     };
 
     Ok(DispatchOutput::step(
         format!(
-            "文件：《{}》 (id={}, 类型={}, 总行数={}, 显示第 {}~{} 行){}\n\n{}{}{}",
+            "文件：《{}》 (id={}, 类型={}{}, 总行数={}, 显示第 {}~{} 行){}\n\n{}{}{}",
             src.title,
             src.id,
             src.kind,
+            pdf_pages_meta,
             total,
             start + 1,
             end,
@@ -220,20 +252,27 @@ pub(super) async fn read_pdf_pages(
             src.title
         )));
     };
-    if confined_study_path(&ctx.workspace_root, fp).is_none() {
+    let Some(safe_pdf_path) = confined_study_path(&ctx.workspace_root, fp) else {
         return Err(ToolError::ExecutionFailed(format!(
             "PDF 文件不存在于本地 Vault：`{fp}`"
         )));
-    }
+    };
+    let total_pages = tokio::task::spawn_blocking(move || kernel_vault::pdf_page_count(&safe_pdf_path))
+        .await
+        .ok()
+        .flatten();
     let page_list = pages
         .iter()
         .map(|p| format!("P{p}"))
         .collect::<Vec<_>>()
         .join(", ");
+    let total_note = total_pages
+        .map(|n| format!("（共 {n} 页）"))
+        .unwrap_or_default();
     Ok(DispatchOutput::step(
         format!(
-            "已请求渲染 PDF「{}」(`{}`) 的 {} 高清页面截图，系统将紧接着以视觉图片消息注入供你直接识图精读。",
-            src.title, src.id, page_list
+            "已请求渲染 PDF「{}」(`{}`){} 的 {} 高清页面截图，系统将紧接着以视觉图片消息注入供你直接识图精读。",
+            src.title, src.id, total_note, page_list
         ),
         None,
     ))
@@ -335,5 +374,83 @@ mod tests {
         assert!(confined_study_path(&workspace, "sources/missing.txt").is_none());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn read_study_file_includes_total_pages_for_pdf_and_omits_for_text() {
+        use chrono::Utc;
+        use kernel_vault::NotebookSource;
+        use serde_json::json;
+        use std::io::Write;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "jj-read-study-pdf-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ctx = crate::test_ctx(&tmp, false);
+        let sources_dir = ctx.workspace_root.join("sources");
+        std::fs::create_dir_all(&sources_dir).unwrap();
+
+        // Build a valid 23-page PDF in the confined workspace.
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let o1 = pdf.len();
+        pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        let o2 = pdf.len();
+        pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Count 23 >>\nendobj\n");
+        let xref = pdf.len();
+        writeln!(
+            &mut pdf,
+            "xref\n0 3\n0000000000 65535 f \n{o1:010} 00000 n \n{o2:010} 00000 n \ntrailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+        )
+        .unwrap();
+        let pdf_path = sources_dir.join("textbook.pdf");
+        std::fs::write(&pdf_path, &pdf).unwrap();
+
+        let txt_path = sources_dir.join("notes.txt");
+        std::fs::write(&txt_path, "line 1\nline 2\n").unwrap();
+
+        {
+            let mut doc = ctx.document.write().await;
+            doc.sources.push(NotebookSource {
+                id: "src-pdf".into(),
+                title: "工科数学分析基础 上册.pdf".into(),
+                kind: "pdf".into(),
+                content: "[PDF 资料]".into(),
+                file_path: Some(pdf_path.to_string_lossy().into_owned()),
+                size_bytes: Some(pdf.len() as u64),
+                mime_type: Some("application/pdf".into()),
+                added_at: Utc::now(),
+            });
+            doc.sources.push(NotebookSource {
+                id: "src-txt".into(),
+                title: "notes.txt".into(),
+                kind: "note".into(),
+                content: "line 1\nline 2".into(),
+                file_path: Some(txt_path.to_string_lossy().into_owned()),
+                size_bytes: Some(14),
+                mime_type: Some("text/plain".into()),
+                added_at: Utc::now(),
+            });
+        }
+
+        let pdf_out = super::read_study_file(&json!({ "sourceId": "src-pdf" }), &ctx)
+            .await
+            .unwrap();
+        assert!(pdf_out.content.contains("总页数=23"), "got: {}", pdf_out.content);
+        assert!(pdf_out.content.contains("共 23 页"), "got: {}", pdf_out.content);
+        assert!(pdf_out.content.contains("有效页码 1~23"), "got: {}", pdf_out.content);
+
+        let pages_out = super::read_pdf_pages(&json!({ "sourceId": "src-pdf", "pages": [1, 2] }), &ctx)
+            .await
+            .unwrap();
+        assert!(pages_out.content.contains("共 23 页"), "got: {}", pages_out.content);
+
+        let txt_out = super::read_study_file(&json!({ "sourceId": "src-txt" }), &ctx)
+            .await
+            .unwrap();
+        assert!(!txt_out.content.contains("总页数="), "got: {}", txt_out.content);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -53,7 +53,7 @@ impl VaultStore {
             (
                 "study-concierge",
                 "学习管家：维护进度与推荐，低频管理计划，按需续学或命题。",
-                "当前【学习管家】。回复简洁：用 `notebook_update_overview` 维护 `topics` 与 `focusLessons`；`schedule_study_task` 仅在用户明确要求时调用（`userRequested:true`），优先更新同主题任务。续学先 `notebook_resume_session`，无合适会话才 `notebook_create_session`；出题直接 `exam_create_paper`。交互演示注明用交互实验室。只交代目标、范围、交付与资料，不预设开场、顺序或例题。",
+                "当前【学习管家】。回复简洁：用 `notebook_update_overview` 维护 `topics`、`focusLessons` 与通用/分模块 `teachingRequirements`（自动附在点击进度模块生成的提示词后）；`schedule_study_task` 仅用户明确要求时调用（`userRequested:true`），优先更新同主题。续学先 `notebook_resume_session`，无合适才 `notebook_create_session`；出题用 `exam_create_paper`。交互演示注明交互实验室。只交代目标、范围、交付与资料，不预设开场、顺序或例题。",
             ),
         ];
 

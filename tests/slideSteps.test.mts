@@ -4,7 +4,9 @@ import type { CanvasDocument, SlideFrame, StepSnapshot } from '../src/types/mode
 import { reorderSlides, slideStepIds, syncSlideEdits } from '../src/utils/slideSteps.ts';
 import { buildSlidePrepPrompt, slideReadiness } from '../src/utils/slideReadiness.ts';
 import { isGraphStepStage, supportsStepMode } from '../src/utils/stepFlow.ts';
+import { buildLessonCompletionSyncSummary } from '../src/utils/lessonCompletionSync.ts';
 import { resolveSessionViewState } from '../src/store/sessionViewState.ts';
+import fs from 'node:fs';
 
 const frame = (id: string): SlideFrame => ({
   id, title: id,
@@ -151,4 +153,49 @@ test('follow-up ownership moves with the Slide Step in this file only', () => {
   })) as CanvasDocument['sessions'];
   const next=syncSlideEdits(doc,reorderSlides(doc,0,2));
   assert.deepEqual(next.sessions?.map(s=>s.viewState?.branchParentStepIndex),[3,1]);
+});
+
+test('Slide whole-deck publication triggers Hub overview sync without marking Slide 1 completed', () => {
+  assert.equal(
+    buildLessonCompletionSyncSummary({ completed: false, slideDeckPublished: false }),
+    null,
+  );
+
+  const slideSummary = buildLessonCompletionSyncSummary({
+    completed: false,
+    slideDeckPublished: true,
+    sessionTitle: '第3章：基本控制结构',
+    activeStage: 'slide',
+    deckTitle: '分支与循环控制',
+    slidePageCount: 4,
+    steps: [
+      { summary: 'if/else 分支' },
+      { summary: 'switch 穿透' },
+      { summary: 'for/while 循环' },
+      { summary: '边界条件与总结' },
+    ],
+  });
+  assert.ok(slideSummary);
+  assert.match(slideSummary, /舞台：slide/);
+  assert.match(slideSummary, /分支与循环控制/);
+  assert.match(slideSummary, /共 4 页/);
+  assert.match(slideSummary, /if\/else 分支、switch 穿透/);
+
+  const graphSummary = buildLessonCompletionSyncSummary({
+    completed: true,
+    slideDeckPublished: false,
+    sessionTitle: '极限与连续',
+    activeStage: 'canvas',
+    steps: [{ summary: '总结 ε-δ 语言' }],
+  });
+  assert.ok(graphSummary);
+  assert.match(graphSummary, /舞台：canvas/);
+  assert.match(graphSummary, /总结 ε-δ 语言/);
+
+  const action = fs.readFileSync(
+    new URL('../src/store/actions/sendPromptAction.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(action, /const slideDeckPublished = Boolean\(\s*firstSlide && stage && !isMainlineWithBranches/);
+  assert.match(action, /buildLessonCompletionSyncSummary\(\{[\s\S]*?slideDeckPublished,/);
 });
