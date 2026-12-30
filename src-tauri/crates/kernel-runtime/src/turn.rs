@@ -280,6 +280,154 @@ impl RetryTimeline {
     }
 }
 
+#[inline(never)]
+fn materialize_teaching_branch(
+    doc: &mut CanvasDocument,
+    parent_sid: &str,
+    parent_msg_id: &str,
+    session_id: &str,
+    title: &str,
+    task: &str,
+    course_arrangement: &str,
+    initial_prompt: &str,
+) {
+    let parent_is_mainline = doc.sessions.iter().find(|s| s.id == parent_sid).is_some_and(|s| {
+        s.view_state
+            .as_ref()
+            .and_then(|v| v.get("branchParentSessionId"))
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|p| p.trim().is_empty())
+    });
+    if !parent_is_mainline {
+        return;
+    }
+    let clean_title = title.trim();
+    let clean_title = if clean_title.is_empty() { "教学支线" } else { clean_title };
+    let now = Utc::now();
+    let mut mutated = false;
+    if !doc.sessions.iter().any(|s| s.id == session_id) {
+        let mindmap = kernel_vault::MindmapDoc {
+            id: format!("mm-{session_id}"),
+            title: clean_title.to_string(),
+            root: kernel_vault::MindmapNode {
+                id: "mm-root".into(),
+                text: clean_title.to_string(),
+                note: Some("核心主题根节点".into()),
+                mastery: Some(kernel_vault::DigestionState::AiDraft),
+                collapsed: false,
+                image_url: None,
+                children: vec![],
+            },
+        };
+        let slide_deck = kernel_vault::SlideDeck {
+            theme: None,
+            id: format!("sl-{session_id}"),
+            title: format!("{clean_title} · 演示文稿"),
+            frames: vec![kernel_vault::SlideFrame {
+                hidden: false,
+                animations: None,
+                transition: None,
+                id: "frame-1".into(),
+                title: clean_title.to_string(),
+                blocks: vec![],
+                notes: None,
+            }],
+        };
+        doc.sessions.push(kernel_vault::StudySession {
+            id: session_id.to_string(),
+            title: clean_title.to_string(),
+            teaching_mode: TeachingMode::GeneralChat,
+            active_stage: StageKind::None,
+            messages: vec![],
+            stage_data: Some(kernel_vault::SessionStageData {
+                cards: vec![],
+                edges: vec![],
+                mindmap,
+                slide_deck,
+                exam_paper: None,
+                flashcard_deck: None,
+                notes: vec![],
+                active_note_id: None,
+                steps: vec![],
+                step_histories: Some(Default::default()),
+                stage_files: Some(Vec::new()),
+                stage_file_active_ids: Some(Default::default()),
+                stage_file_active_names: Some(Default::default()),
+                branches: vec![],
+                pin_tags: vec![],
+                ink_strokes: vec![],
+                math_board: None,
+            }),
+            view_state: Some(serde_json::json!({
+                "stepMode": false,
+                "activeStepIndex": 0,
+                "focusTargetCardId": null,
+                "focusPose": "idle",
+                "focusBubble": null,
+                "lessonCompleted": false,
+                "lessonNextSuggestions": [],
+                "handoverActive": false,
+                "handoverTitle": null,
+                "handoverQuestions": [],
+                "socraticModalOpen": false,
+                "pendingApproval": null,
+                "pendingQuestion": null,
+                "branchKind": "teaching-task",
+                "branchParentSessionId": parent_sid,
+                "branchParentMessageId": parent_msg_id,
+                "branchTitle": clean_title,
+                "branchTask": task,
+                "branchCourseArrangement": course_arrangement,
+                "branchInitialPrompt": initial_prompt,
+                "branchTargetStage": "none",
+                "branchProduction": "queued",
+            })),
+            updated_at: now,
+        });
+        mutated = true;
+    }
+    if let Some(parent) = doc.sessions.iter_mut().find(|s| s.id == parent_sid) {
+        let mut view = match parent.view_state.take() {
+            Some(serde_json::Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        let links_entry = view
+            .entry("teachingBranchLinks")
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !links_entry.is_object() {
+            *links_entry = serde_json::Value::Object(serde_json::Map::new());
+        }
+        if let Some(links_map) = links_entry.as_object_mut() {
+            let arr_val = links_map
+                .entry(parent_msg_id.to_string())
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+            if !arr_val.is_array() {
+                *arr_val = serde_json::Value::Array(Vec::new());
+            }
+            if let Some(arr) = arr_val.as_array_mut() {
+                let exists = arr.iter().any(|item| {
+                    item.get("sessionId").and_then(serde_json::Value::as_str) == Some(session_id)
+                });
+                if !exists {
+                    arr.push(serde_json::json!({
+                        "sessionId": session_id,
+                        "title": clean_title,
+                        "task": task,
+                    }));
+                    mutated = true;
+                }
+            }
+        }
+        parent.view_state = Some(serde_json::Value::Object(view));
+        if mutated {
+            parent.updated_at = now;
+        }
+    }
+    if mutated {
+        doc.revision += 1;
+    }
+}
+
 fn register_branch_task(assembler: &mut PromptAssembler, active_teaching_mode: TeachingMode) {
     assembler.register_section(kernel_prompt::PromptSection {
         name: "mode:branch-task".into(),
@@ -1214,8 +1362,33 @@ impl AcademyRuntime {
                     lesson_completed = true;
                 }
                 if let Some(effect) = &outcome.ui_effect {
-                    if matches!(effect, StudyUiEffect::TeachingBranchCreated { .. }) {
+                    if let StudyUiEffect::TeachingBranchCreated {
+                        session_id,
+                        title,
+                        task,
+                        course_arrangement,
+                        initial_prompt,
+                    } = effect
+                    {
                         mainline_teaching_blocked = true;
+                        // Persist delegated branches directly in Rust so background mainline
+                        // runs (even when the user switched notebooks or closed the view)
+                        // always commit both the child session and `teachingBranchLinks`.
+                        if !origin_is_branch {
+                            if let Some(parent_sid) = origin_session_id.as_deref() {
+                                let mut doc_w = turn_doc.write().await;
+                                materialize_teaching_branch(
+                                    &mut doc_w,
+                                    parent_sid,
+                                    &asst_msg_id,
+                                    session_id,
+                                    title,
+                                    task,
+                                    course_arrangement,
+                                    initial_prompt,
+                                );
+                            }
+                        }
                     }
                     // When AI invokes `open_teaching_stage`, dynamically switch TeachingMode,
                     // defer that stage's SKILL.md injection until AFTER all tool_results are pushed,
@@ -1621,11 +1794,24 @@ impl AcademyRuntime {
 
         // Persist final turn messages + stage snapshot durably (survives switching sessions OR notebooks!)
         let mut final_persisted_msgs = Vec::new();
-        let final_tdoc = if rolled_back {
+        let mut final_tdoc = if rolled_back {
             origin_turn_doc.clone()
         } else {
             turn_doc.read().await.clone()
         };
+        // Persist teaching-branch completion status directly in Rust so branches
+        // running in the background while another notebook is open also record `done`.
+        if is_teaching_branch && !rolled_back {
+            if let Some(sid) = origin_session_id.as_deref() {
+                if let Some(sess) = final_tdoc.sessions.iter_mut().find(|s| s.id == sid) {
+                    if let Some(serde_json::Value::Object(view)) = sess.view_state.as_mut() {
+                        if view.get("branchKind").and_then(serde_json::Value::as_str) == Some("teaching-task") {
+                            view.insert("branchProduction".into(), serde_json::Value::String("done".into()));
+                        }
+                    }
+                }
+            }
+        }
 
         let fallback_bubble = if rolled_back || mainline_teaching_blocked {
             String::new()

@@ -6,12 +6,16 @@ interface RenameSessionPopoverProps {
   session: RenamingSessionState;
   setSession: Dispatch<SetStateAction<RenamingSessionState | null>>;
   onRename: (sessionId: string, newTitle: string) => void;
+  heading?: string;
+  inputLabel?: string;
 }
 
 export function RenameSessionPopover({
   session,
   setSession,
   onRename,
+  heading = '重命名学习会话',
+  inputLabel = '学习会话名称',
 }: RenameSessionPopoverProps) {
   return (
     <form
@@ -32,7 +36,7 @@ export function RenameSessionPopover({
       className="no-print ui-motion-pop fixed z-[95] w-[280px] max-w-[calc(100vw-1.5rem)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
     >
       <div className="flex items-center justify-between text-xs font-semibold">
-        <span>重命名学习会话</span>
+        <span>{heading}</span>
         <button
           type="button"
           aria-label="关闭重命名"
@@ -44,8 +48,9 @@ export function RenameSessionPopover({
       </div>
       <input
         type="text"
-        aria-label="学习会话名称"
+        aria-label={inputLabel}
         autoFocus
+        onFocus={(e) => e.currentTarget.select()}
         value={session.draft}
         onChange={(e) =>
           setSession((prev) => (prev ? { ...prev, draft: e.target.value } : null))

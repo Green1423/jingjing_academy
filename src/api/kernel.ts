@@ -497,6 +497,22 @@ export async function deleteNotebook(notebookId: string): Promise<{
   );
 }
 
+export async function renameNotebook(
+  notebookId: string,
+  title: string,
+): Promise<{
+  notebooks: NotebookMeta[];
+  document: CanvasDocument | null;
+}> {
+  if (!isTauriRuntime()) {
+    return { notebooks: [], document: null };
+  }
+  return invoke<{ notebooks: NotebookMeta[]; document: CanvasDocument }>(
+    'rename_notebook',
+    { notebookId, title },
+  );
+}
+
 export async function getVaultPath(): Promise<string> {
   if (!isTauriRuntime()) return '本地预览模式（未连接 Tauri 宿主）';
   return invokeWithRetry<string>('get_vault_path');

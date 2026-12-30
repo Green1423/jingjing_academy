@@ -554,7 +554,7 @@ fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
     }
 }
 
-fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
+pub(crate) fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
     doc.cards = stage.cards.clone();
     doc.edges = stage.edges.clone();
     doc.mindmap = stage.mindmap.clone();
@@ -572,6 +572,88 @@ fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
     doc.pin_tags = stage.pin_tags.clone();
     doc.ink_strokes = stage.ink_strokes.clone();
     doc.math_board = stage.math_board.clone();
+}
+
+/// Union `teachingBranchLinks` entries from `source` into `target` (deduping by
+/// `sessionId`) without touching any other `view_state` keys. Ensures delegated
+/// branch links materialized in Rust survive even when a mainline turn runs in
+/// the background or another view is active.
+pub(crate) fn merge_teaching_branch_links(target: &mut StudySession, source: &StudySession) {
+    let Some(src_links) = source
+        .view_state
+        .as_ref()
+        .and_then(|v| v.get("teachingBranchLinks"))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return;
+    };
+    if src_links.is_empty() {
+        return;
+    }
+    let mut view = match target.view_state.take() {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    let dst_entry = view
+        .entry("teachingBranchLinks")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if !dst_entry.is_object() {
+        *dst_entry = serde_json::Value::Object(serde_json::Map::new());
+    }
+    if let Some(dst_links) = dst_entry.as_object_mut() {
+        for (msg_id, src_arr_val) in src_links {
+            let Some(src_arr) = src_arr_val.as_array() else {
+                continue;
+            };
+            let dst_arr_val = dst_links
+                .entry(msg_id.clone())
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+            if !dst_arr_val.is_array() {
+                *dst_arr_val = serde_json::Value::Array(Vec::new());
+            }
+            if let Some(dst_arr) = dst_arr_val.as_array_mut() {
+                for item in src_arr {
+                    let sid = item.get("sessionId").and_then(serde_json::Value::as_str);
+                    if sid.is_some_and(|id| {
+                        dst_arr.iter().any(|existing| {
+                            existing.get("sessionId").and_then(serde_json::Value::as_str)
+                                == Some(id)
+                        })
+                    }) {
+                        continue;
+                    }
+                    dst_arr.push(item.clone());
+                }
+            }
+        }
+    }
+    target.view_state = Some(serde_json::Value::Object(view));
+}
+
+fn sync_teaching_branch_production(target: &mut StudySession, source: &StudySession) {
+    let Some(prod) = source
+        .view_state
+        .as_ref()
+        .and_then(|v| v.get("branchProduction"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return;
+    };
+    let is_teaching = target
+        .view_state
+        .as_ref()
+        .and_then(|v| v.get("branchKind"))
+        .and_then(serde_json::Value::as_str)
+        == Some("teaching-task");
+    if !is_teaching {
+        return;
+    }
+    if let Some(serde_json::Value::Object(view)) = target.view_state.as_mut() {
+        view.insert(
+            "branchProduction".into(),
+            serde_json::Value::String(prod.to_string()),
+        );
+    }
 }
 
 /// Upserts messages by `id` (updating existing assistant placeholder or appending new messages)
@@ -1042,6 +1124,11 @@ impl AcademyRuntime {
                 }
             }
             if let Some(sid) = origin_session_id {
+                if let Some(turn_sess) = turn_doc.sessions.iter().find(|s| s.id == sid) {
+                    if let Some(live_sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
+                        merge_teaching_branch_links(live_sess, turn_sess);
+                    }
+                }
                 // A child may have appeared since the request was built. Keep
                 // live files and mode intact, even for an inactive notebook.
                 if kernel_tools::mainline_has_branches(doc, Some(sid))
@@ -1065,6 +1152,9 @@ impl AcademyRuntime {
                 }
                 if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
                     sess.stage_data = Some(stage_with_live_cards.clone());
+                    if let Some(turn_sess) = turn_doc.sessions.iter().find(|s| s.id == sid) {
+                        sync_teaching_branch_production(sess, turn_sess);
+                    }
                     if let Some(st) = launched_stage {
                         // `open_teaching_stage(stage=exam)` is only a transient mode switch for
                         // authoring/grading: the paper lives in the notebook exam bank, never on

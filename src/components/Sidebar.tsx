@@ -51,6 +51,7 @@ export const Sidebar: React.FC = () => {
     openCreateModal,
     notebooks,
     docId,
+    docTitle,
     sessions,
     examPapers,
     selectNotebook,
@@ -59,7 +60,7 @@ export const Sidebar: React.FC = () => {
     setSettingsOpen,
     auth,
     customProviders, } = useAcademyStore(
-    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, ...library({ docId: s.doc.id, allSessions: s.doc.sessions, examPapers: s.doc.examPapers }), selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
+    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, docTitle: s.doc.title, ...library({ docId: s.doc.id, allSessions: s.doc.sessions, examPapers: s.doc.examPapers }), selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
   );
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -115,8 +116,10 @@ export const Sidebar: React.FC = () => {
   if (!sidebarPresence.mounted) return null;
 
   const activity = Array.from(runningKeys);
+  const resolveNotebookTitle = (nb: { id: string; title: string }) =>
+    nb.id === docId && docTitle.trim() ? docTitle : nb.title;
   const filteredNotebooks = notebooks.filter((n) =>
-    n.title.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+    resolveNotebookTitle(n).toLowerCase().includes(searchQuery.trim().toLowerCase()),
   );
 
   const deepSeekConnected = Boolean(
@@ -234,6 +237,7 @@ export const Sidebar: React.FC = () => {
 
           {filteredNotebooks.map((nb) => {
             const active = nb.id === docId && viewMode !== 'new-notebook';
+            const displayTitle = resolveNotebookTitle(nb);
             const confirmingDel = confirmDeleteNbId === nb.id;
             const nbHasBgRunning = activity.some(
               key => key.startsWith(`session:${nb.id}:`) || key.startsWith(`concierge:${nb.id}:`),
@@ -260,8 +264,8 @@ export const Sidebar: React.FC = () => {
                     className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-jj-13-5 text-left select-none"
                   >
                     <BookOpen className="w-4 h-4 shrink-0 opacity-80" />
-                    <span className="jj-sidebar-title truncate flex-1 select-none" title={nb.title} data-sidebar-notebook-title={nb.id}>
-                      <InlineMath text={nb.title} />
+                    <span className="jj-sidebar-title truncate flex-1 select-none" title={displayTitle} data-sidebar-notebook-title={nb.id}>
+                      <InlineMath text={displayTitle} />
                     </span>
                     {nbHasBgRunning && !confirmingDel ? (
                       <span
@@ -309,7 +313,7 @@ export const Sidebar: React.FC = () => {
                         setConfirmDeleteNbId(nb.id);
                       }}
                       className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] transition shrink-0"
-                      title={`删除笔记本「${nb.title}」`}
+                      title={`删除笔记本「${displayTitle}」`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

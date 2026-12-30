@@ -19,6 +19,8 @@ export const AppContextMenu: FC = () => {
     menuRef,
     renamingSession,
     setRenamingSession,
+    renamingNotebook,
+    setRenamingNotebook,
     movingMindmapNode,
     setMovingMindmapNode,
     textQuestion,
@@ -26,7 +28,7 @@ export const AppContextMenu: FC = () => {
     submitting,
     handleSubmitTextAsk,
   } = controller;
-  const { pendingTextAsk, closeTextAsk, renameSession } = store;
+  const { pendingTextAsk, closeTextAsk, renameSession, renameNotebook } = store;
   const [coords, setCoords] = useState<{ left: number; top: number; origin: string }>({
     left: 0,
     top: 0,
@@ -69,6 +71,19 @@ export const AppContextMenu: FC = () => {
           session={renamingSession}
           setSession={setRenamingSession}
           onRename={renameSession}
+        />
+      )}
+
+      {/* Inline Rename Notebook Popover (triggered from Notebook right-click menu) */}
+      {renamingNotebook && (
+        <RenameSessionPopover
+          session={renamingNotebook}
+          setSession={setRenamingNotebook}
+          onRename={(id, title) => {
+            void renameNotebook(id, title);
+          }}
+          heading="重命名笔记本"
+          inputLabel="笔记本名称"
         />
       )}
 

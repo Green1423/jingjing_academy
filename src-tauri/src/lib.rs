@@ -399,6 +399,13 @@ struct DeleteNotebookResult {
     next_document: Option<CanvasDocument>,
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameNotebookResult {
+    notebooks: Vec<NotebookMeta>,
+    document: CanvasDocument,
+}
+
 #[tauri::command]
 async fn create_notebook(
     state: State<'_, AppState>,
@@ -429,6 +436,23 @@ async fn delete_notebook(
     Ok(DeleteNotebookResult {
         notebooks,
         next_document,
+    })
+}
+
+#[tauri::command]
+async fn rename_notebook(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    title: String,
+) -> Result<RenameNotebookResult, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    let (notebooks, document) = state
+        .runtime
+        .rename_notebook(&notebook_id, &title)
+        .await?;
+    Ok(RenameNotebookResult {
+        notebooks,
+        document,
     })
 }
 
@@ -3016,6 +3040,7 @@ pub fn run() {
             load_notebook,
             create_notebook,
             delete_notebook,
+            rename_notebook,
             save_document,
             save_turn_progress,
             get_vault_path,

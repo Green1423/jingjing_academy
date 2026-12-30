@@ -16,6 +16,7 @@ import {
   Loader2,
   MessageSquare,
   MessagesSquare,
+  Play,
   Plus,
   Presentation,
   RotateCcw,
@@ -109,6 +110,8 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
     isThinking,
     openSession,
     enterTeachingBranch,
+    startTeachingBranchInBackground,
+    startAllQueuedTeachingBranches,
     resetBranch,
     openCreateModal,
     setMainlineHallOpen,
@@ -124,6 +127,8 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       isThinking: state.isThinking,
       openSession: state.openSession,
       enterTeachingBranch: state.enterTeachingBranch,
+      startTeachingBranchInBackground: state.startTeachingBranchInBackground,
+      startAllQueuedTeachingBranches: state.startAllQueuedTeachingBranches,
       resetBranch: state.resetBranch,
       openCreateModal: state.openCreateModal,
       setMainlineHallOpen: state.setMainlineHallOpen,
@@ -152,6 +157,12 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       )
       .map((branch) => branch.id),
   );
+  const queuedTeachingCount = branches.filter(
+    (branch) =>
+      sessionBranchKind(branch) === 'teaching-task' &&
+      !runningBranchIds.has(branch.id) &&
+      effectiveTeachingBranchProduction(branch) === 'queued',
+  ).length;
   const openFile = async (file: HallFile) => {
     setMainlineHallOpen(false);
     if (file.ownerSessionId !== activeSessionId) {
@@ -358,9 +369,21 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                   </span>
                 </div>
                 <p className="mt-0.5 truncate text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
-                  各自独立制作与保存 · 点击进入支线
+                  各自独立制作与保存 · 支持多支线后台并行
                 </p>
               </div>
+              {queuedTeachingCount > 0 && (
+                <button
+                  type="button"
+                  data-testid="hall-start-all-bg"
+                  onClick={() => startAllQueuedTeachingBranches(mainline.id)}
+                  title="并行在后台启动所有待制作的教学支线"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--md-sys-color-secondary-container)] px-2.5 py-1.5 text-jj-10-5 font-medium text-[var(--md-sys-color-on-secondary-container)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+                >
+                  <Play className="h-3 w-3" aria-hidden="true" />
+                  <span>{queuedTeachingCount > 1 ? `全部后台制作 (${queuedTeachingCount})` : '后台制作'}</span>
+                </button>
+              )}
             </header>
             <div
               data-testid="hall-branch-list"
@@ -482,25 +505,39 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                       </span>
                     </span>
                   </button>
-                    <button
-                      type="button"
-                      data-testid="hall-branch-reset"
-                      data-branch-session-id={branch.id}
-                      data-reset-enabled={resetDisabled ? 'false' : 'true'}
-                      disabled={resetDisabled || resetting}
-                      onClick={() => setResetConfirmId(confirmingReset ? null : branch.id)}
-                      aria-label={`重置${isTeaching ? '教学支线' : 'Step 追问'}：${title}`}
-                      title={
-                        running
-                          ? '正在运行，完成后可重置'
-                          : production === 'queued'
-                            ? '尚未开始制作，无需重置'
-                            : '重置这条支线（不影响主线与其他支线）'
-                      }
-                      className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    </button>
+                    {isTeaching && production === 'queued' && !running ? (
+                      <button
+                        type="button"
+                        data-testid="hall-branch-start-bg"
+                        data-branch-session-id={branch.id}
+                        onClick={() => startTeachingBranchInBackground(branch.id)}
+                        aria-label={`后台制作教学支线：${title}`}
+                        title="在后台并行制作此支线（无需进入）"
+                        className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+                      >
+                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="hall-branch-reset"
+                        data-branch-session-id={branch.id}
+                        data-reset-enabled={resetDisabled ? 'false' : 'true'}
+                        disabled={resetDisabled || resetting}
+                        onClick={() => setResetConfirmId(confirmingReset ? null : branch.id)}
+                        aria-label={`重置${isTeaching ? '教学支线' : 'Step 追问'}：${title}`}
+                        title={
+                          running
+                            ? '正在运行，完成后可重置'
+                            : production === 'queued'
+                              ? '尚未开始制作，无需重置'
+                              : '重置这条支线（不影响主线与其他支线）'
+                        }
+                        className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      </button>
+                    )}
                     {confirmingReset && !resetDisabled && (
                       <div
                         data-testid="hall-branch-reset-confirm-panel"

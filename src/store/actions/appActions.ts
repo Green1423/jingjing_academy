@@ -8,6 +8,7 @@ import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
 import { withModelBudget } from './configActions';
 import { emptyNotebookDocument, normalizeDoc, sessionTurnKey } from '../documentHelpers';
 import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
+import { syncNotebookTitleInList } from '@/utils/overviewMerge';
 import {
   LAST_NOTEBOOK_KEY,
   THEME_MODE_KEY,
@@ -123,7 +124,7 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         if (hasEarlyFinalTeachingBranchSteps(rawLoaded)) void api.saveDocument(loaded);
         writeStoredSetting(LAST_NOTEBOOK_KEY, target.id);
         set({
-          notebooks: nbs,
+          notebooks: syncNotebookTitleInList(nbs, loaded.id, loaded.title) ?? nbs,
           doc: { ...loaded, activeConciergeSessionId: null },
           viewMode: 'hub',
           activeSessionId: null,

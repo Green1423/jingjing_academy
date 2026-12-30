@@ -36,26 +36,44 @@ function canUseStepChat(state: AcademyStore) {
 
 export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
-  'createStepBranch' | 'switchStepBranch' | 'sendStepFollowup' | 'enterTeachingBranch' | 'resetBranch'
+  | 'createStepBranch'
+  | 'switchStepBranch'
+  | 'sendStepFollowup'
+  | 'enterTeachingBranch'
+  | 'startTeachingBranchInBackground'
+  | 'startAllQueuedTeachingBranches'
+  | 'resetBranch'
 > => {
-  // Production starts only from enterTeachingBranch (the explicit 进入此分支
-  // click) and a single shared tail keeps simultaneously clicked branches
-  // sequential, just like the old runner, without any pre-click work.
-  let productionTail: Promise<void> = Promise.resolve();
+  // Guard per-branch in-flight production (`notebookId:sessionId`) so the same
+  // branch cannot double-start while distinct teaching branches run concurrently
+  // in the background without blocking each other.
+  const producingBranches = new Set<string>();
+  let activeSkillOverrides = 0;
 
-  const beginTeachingBranchProduction = (sessionId: string) => {
+  const beginTeachingBranchProduction = (sessionId: string): boolean => {
     const snapshot = get();
+    const notebookId = snapshot.doc.id;
     const branch = (snapshot.doc.sessions ?? []).find((session) => session.id === sessionId);
     if (!branch || !isTeachingBranchSession(branch) || branch.viewState?.branchProduction !== 'queued') {
-      return;
+      return false;
     }
-    const notebookId = snapshot.doc.id;
+    const turnKey = sessionTurnKey(notebookId, sessionId);
+    const branchKey = `${notebookId}:${sessionId}`;
+    if (producingBranches.has(branchKey) || snapshot.runningTurns[turnKey]) {
+      return false;
+    }
+    producingBranches.add(branchKey);
     set((state) =>
       state.doc.id === notebookId
-        ? { doc: setTeachingBranchProduction(state.doc, sessionId, 'running') }
+        ? {
+            doc: {
+              ...setTeachingBranchProduction(state.doc, sessionId, 'running'),
+              revision: state.doc.revision + 1,
+            },
+          }
         : {},
     );
-    productionTail = productionTail.catch(() => undefined).then(async () => {
+    void (async () => {
       let originalMode = get().config.teachingMode;
       let originalSkills = [...(get().config.selectiveSkills ?? [])];
       let startedOnSessionId = get().activeSessionId;
@@ -70,7 +88,6 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         if (live.doc.id !== notebookId) return;
         const target = (live.doc.sessions ?? []).find((session) => session.id === sessionId);
         if (!target || target.viewState?.branchProduction !== 'running') return;
-        await api.saveDocument(live.doc);
         const prompt = teachingBranchInitialPrompt(target);
         if (!prompt) throw new Error('支线缺少课程安排或教学任务');
         originalMode = get().config.teachingMode;
@@ -78,11 +95,12 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         startedOnSessionId = get().activeSessionId;
         branchMode = target.teachingMode;
         branchSkills = [...(target.viewState?.branchSkills ?? [])];
-        if (
-          !sameSkills(branchSkills, originalSkills) ||
-          branchMode !== originalMode
-        ) {
+        // Rust `run_turn` already resolves each session's own `teaching_mode`.
+        // Only apply legacy explicit `branchSkills` overrides so parallel branches
+        // never clobber each other's global teachingMode.
+        if (branchSkills.length > 0 && !sameSkills(branchSkills, originalSkills)) {
           didMutateConfig = true;
+          activeSkillOverrides += 1;
           await get().updateConfigPartial({
             teachingMode: branchMode,
             selectiveSkills: branchSkills,
@@ -99,11 +117,14 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         set((state) =>
           state.doc.id === notebookId
             ? {
-                doc: setTeachingBranchProduction(
-                  state.doc,
-                  sessionId,
-                  failed ? 'error' : 'done',
-                ),
+                doc: {
+                  ...setTeachingBranchProduction(
+                    state.doc,
+                    sessionId,
+                    failed ? 'error' : 'done',
+                  ),
+                  revision: state.doc.revision + 1,
+                },
               }
             : {},
         );
@@ -112,7 +133,12 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         console.warn('[teaching-branch] production failed:', error);
         set((state) =>
           state.doc.id === notebookId
-            ? { doc: setTeachingBranchProduction(state.doc, sessionId, 'error') }
+            ? {
+                doc: {
+                  ...setTeachingBranchProduction(state.doc, sessionId, 'error'),
+                  revision: state.doc.revision + 1,
+                },
+              }
             : {},
         );
         const after = get();
@@ -121,16 +147,15 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
           after.showToast(`支线制作未能完成：${String(error)}`);
         }
       } finally {
-        // Restore global teachingMode/selectiveSkills whenever we modified them
-        // and either production failed, the notebook changed, or the learner is
-        // viewing another session — without clobbering a manual change made mid-turn.
+        producingBranches.delete(branchKey);
         if (didMutateConfig) {
+          activeSkillOverrides = Math.max(0, activeSkillOverrides - 1);
           const after = get();
           const currentSkills = after.config.selectiveSkills ?? [];
           const stillBranchConfig =
             after.config.teachingMode === branchMode && sameSkills(currentSkills, branchSkills);
           const leftBranch = after.doc.id !== notebookId || after.activeSessionId !== sessionId;
-          if (stillBranchConfig && (!branchSucceeded || leftBranch)) {
+          if (activeSkillOverrides === 0 && stillBranchConfig && (!branchSucceeded || leftBranch)) {
             const viewing =
               after.doc.id === notebookId && after.activeSessionId !== sessionId
                 ? (after.doc.sessions ?? []).find((session) => session.id === after.activeSessionId)
@@ -154,7 +179,8 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
           }
         }
       }
-    });
+    })();
+    return true;
   };
 
   return {
@@ -286,6 +312,39 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         !entered.runningTurns[sessionTurnKey(entered.doc.id, sessionId)]
       ) {
         beginTeachingBranchProduction(sessionId);
+      }
+    },
+
+    startTeachingBranchInBackground: (sessionId) => {
+      if (!sessionId) return;
+      const before = get();
+      const target = (before.doc.sessions ?? []).find((session) => session.id === sessionId);
+      if (!target || !isTeachingBranchSession(target)) return;
+      if (beginTeachingBranchProduction(sessionId)) {
+        const title = target.viewState?.branchTitle?.trim() || target.title;
+        get().showToast(`已开始后台制作支线「${title}」`);
+      }
+    },
+
+    startAllQueuedTeachingBranches: (mainlineSessionId) => {
+      if (!mainlineSessionId) return;
+      const before = get();
+      const queued = (before.doc.sessions ?? []).filter(
+        (session) =>
+          isTeachingBranchSession(session) &&
+          session.viewState?.branchParentSessionId === mainlineSessionId &&
+          session.viewState?.branchProduction === 'queued',
+      );
+      let started = 0;
+      for (const branch of queued) {
+        if (beginTeachingBranchProduction(branch.id)) started += 1;
+      }
+      if (started > 0) {
+        get().showToast(
+          started === 1
+            ? `已开始后台制作支线「${queued[0]?.viewState?.branchTitle?.trim() || queued[0]?.title || '教学支线'}」`
+            : `已并行启动 ${started} 条支线在后台制作`,
+        );
       }
     },
 

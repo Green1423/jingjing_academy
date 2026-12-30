@@ -32,6 +32,7 @@ import { mergeIncomingSessions } from '@/utils/conciergeSessionMerge';
 import {
   mergeOverviewFromTurn,
   snapshotOverviewMergeBase,
+  syncNotebookTitleInList,
 } from '@/utils/overviewMerge';
 import {
   coalesceQueuedSystemSyncs,
@@ -435,20 +436,18 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             if (ev.effect.kind === 'canvas-mutated') {
               const incoming = ev.effect.document;
               set((s) => {
-                if (s.doc.id !== originNotebookId) return {};
+                if (s.doc.id !== originNotebookId) {
+                  const synced = syncNotebookTitleInList(s.notebooks, originNotebookId, incoming.title);
+                  return synced && synced !== s.notebooks ? { notebooks: synced } : {};
+                }
                 const merged = turnOverviewBase
                   ? mergeOverviewFromTurn(turnOverviewBase, s.doc, incoming)
                   : null;
                 if (merged) turnOverviewBase = merged.nextBase;
                 const nextTitle = (merged ? merged.overview.title : incoming.title) || s.doc.title;
+                const nextNotebooks = syncNotebookTitleInList(s.notebooks, originNotebookId, nextTitle);
                 return {
-                  ...(s.notebooks
-                    ? {
-                        notebooks: s.notebooks.map((n) =>
-                          n.id === originNotebookId ? { ...n, title: nextTitle } : n,
-                        ),
-                      }
-                    : {}),
+                  ...(nextNotebooks ? { notebooks: nextNotebooks } : {}),
                   doc: {
                     ...s.doc,
                     title: nextTitle,
@@ -800,20 +799,18 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           } else if (ev.type === 'ui-effect' && ev.effect.kind === 'canvas-mutated') {
             const incoming = ev.effect.document;
             set((s) => {
-              if (s.doc.id !== originNotebookId) return {};
+              if (s.doc.id !== originNotebookId) {
+                const synced = syncNotebookTitleInList(s.notebooks, originNotebookId, incoming.title);
+                return synced && synced !== s.notebooks ? { notebooks: synced } : {};
+              }
               const merged = turnOverviewBase
                 ? mergeOverviewFromTurn(turnOverviewBase, s.doc, incoming)
                 : null;
               if (merged) turnOverviewBase = merged.nextBase;
               const nextTitle = (merged ? merged.overview.title : incoming.title) || s.doc.title;
+              const nextNotebooks = syncNotebookTitleInList(s.notebooks, originNotebookId, nextTitle);
               return {
-                ...(s.notebooks
-                  ? {
-                      notebooks: s.notebooks.map((n) =>
-                        n.id === originNotebookId ? { ...n, title: nextTitle } : n,
-                      ),
-                    }
-                  : {}),
+                ...(nextNotebooks ? { notebooks: nextNotebooks } : {}),
                 doc: {
                   ...s.doc,
                   title: nextTitle,

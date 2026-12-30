@@ -249,6 +249,7 @@ interface NotebookMenuItemsProps {
   confirmDeleteId: string | null;
   onClose: () => void;
   selectNotebook: (notebookId: string) => Promise<void>;
+  startRenamingNotebook: (target: NotebookTarget) => void;
   deleteNotebook: (notebookId: string) => Promise<void>;
   exportNotebook: (notebookId?: string) => Promise<void>;
   setConfirmDeleteId: (notebookId: string | null) => void;
@@ -259,6 +260,7 @@ export function NotebookMenuItems({
   confirmDeleteId,
   onClose,
   selectNotebook,
+  startRenamingNotebook,
   deleteNotebook,
   exportNotebook,
   setConfirmDeleteId,
@@ -274,6 +276,12 @@ export function NotebookMenuItems({
         }}
       >
         打开笔记本主页
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Pencil className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        onClick={() => startRenamingNotebook(target)}
+      >
+        重命名笔记本
       </ContextMenuItem>
       <ContextMenuItem
         icon={<Upload className="w-3.5 h-3.5 opacity-80 shrink-0" />}

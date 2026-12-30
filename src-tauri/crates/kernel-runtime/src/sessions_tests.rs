@@ -1234,3 +1234,195 @@
         let pairs: Vec<(&str, u32)> = merged.iter().map(|item| (item.id.as_str(), item.completed)).collect();
         assert_eq!(pairs, vec![("A", 9), ("B", 2), ("U", 5), ("E", 8), ("N", 6)]);
     }
+
+    #[tokio::test]
+    async fn rename_notebook_updates_active_and_inactive_notebooks_atomically() {
+        let (rt, tmp) = make_test_runtime();
+        let active = rt.get_document().await;
+        let inactive = rt.vault.create_notebook("旧副笔记本").unwrap();
+
+        // Rejects empty/whitespace titles.
+        assert!(rt.rename_notebook(&active.id, "   ").await.is_err());
+
+        // Renaming the active notebook updates live doc, canvas.json, and notebooks.json.
+        let (list_after_active, saved_active) = rt
+            .rename_notebook(&active.id, "  GPT 语入门：《现代教程》  ")
+            .await
+            .unwrap();
+        assert_eq!(saved_active.title, "GPT 语入门：《现代教程》");
+        assert_eq!(saved_active.revision, active.revision + 1);
+        assert_eq!(rt.get_document().await.title, "GPT 语入门：《现代教程》");
+        assert_eq!(
+            rt.vault.load_notebook(&active.id).unwrap().title,
+            "GPT 语入门：《现代教程》"
+        );
+        assert_eq!(
+            list_after_active
+                .iter()
+                .find(|m| m.id == active.id)
+                .unwrap()
+                .title,
+            "GPT 语入门：《现代教程》"
+        );
+
+        // Renaming an inactive notebook updates its canvas.json + notebooks.json without switching active doc.
+        let (list_after_inactive, saved_inactive) = rt
+            .rename_notebook(&inactive.id, "新副笔记本")
+            .await
+            .unwrap();
+        assert_eq!(saved_inactive.title, "新副笔记本");
+        assert_eq!(rt.get_document().await.id, active.id);
+        assert_eq!(rt.get_document().await.title, "GPT 语入门：《现代教程》");
+        assert_eq!(rt.vault.load_notebook(&inactive.id).unwrap().title, "新副笔记本");
+        assert_eq!(
+            list_after_inactive
+                .iter()
+                .find(|m| m.id == inactive.id)
+                .unwrap()
+                .title,
+            "新副笔记本"
+        );
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn set_document_preserves_newer_background_branch_sessions_and_delegated_branches() {
+        use serde_json::json;
+        let (rt, tmp) = make_test_runtime();
+        let mut doc = rt.get_document().await;
+        let older = Utc::now() - chrono::Duration::seconds(30);
+        let newer = Utc::now();
+        doc.sessions = vec![
+            StudySession {
+                id: "main".into(),
+                title: "主线".into(),
+                teaching_mode: TeachingMode::GeneralChat,
+                active_stage: StageKind::None,
+                messages: vec![],
+                stage_data: None,
+                view_state: Some(json!({
+                    "teachingBranchLinks": {
+                        "a-1": [
+                            {"sessionId": "br-1", "title": "支线1", "task": "任务1"},
+                            {"sessionId": "br-2", "title": "支线2", "task": "任务2"}
+                        ]
+                    }
+                })),
+                updated_at: older,
+            },
+            StudySession {
+                id: "br-1".into(),
+                title: "支线1".into(),
+                teaching_mode: TeachingMode::GeneralChat,
+                active_stage: StageKind::None,
+                messages: vec![],
+                stage_data: Some(extract_stage_data(&doc)),
+                view_state: Some(json!({
+                    "branchKind": "teaching-task",
+                    "branchParentSessionId": "main",
+                    "branchProduction": "running"
+                })),
+                updated_at: older,
+            },
+            StudySession {
+                id: "br-2".into(),
+                title: "支线2".into(),
+                teaching_mode: TeachingMode::GeneralChat,
+                active_stage: StageKind::None,
+                messages: vec![],
+                stage_data: Some(extract_stage_data(&doc)),
+                view_state: Some(json!({
+                    "branchKind": "teaching-task",
+                    "branchParentSessionId": "main",
+                    "branchProduction": "queued"
+                })),
+                updated_at: older,
+            },
+        ];
+        doc.active_session_id = Some("br-2".into());
+        rt.set_document(doc.clone()).await.unwrap();
+
+        // Simulate a stale frontend snapshot taken from `doc` before Rust updated `br-1`
+        // and materialized a third branch `br-3` on `main`.
+        let mut stale_sibling_save = doc.clone();
+        stale_sibling_save.revision += 1;
+        stale_sibling_save.sessions[2].title = "支线2（刚启动）".into();
+        stale_sibling_save.sessions[2].updated_at = newer;
+
+        // Meanwhile Rust commits `br-1`'s new card + `br-3` + `teachingBranchLinks` at the SAME revision.
+        let mut rust_live = rt.get_document().await;
+        rust_live.revision += 1;
+        rust_live.sessions[1].active_stage = StageKind::Canvas;
+        rust_live.sessions[1].updated_at = newer;
+        rust_live.sessions[1].stage_data.as_mut().unwrap().cards.push(CanvasCard {
+            id: "br1-card".into(),
+            kind: CardKind::Note,
+            title: "支线1产出的卡".into(),
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 160.0,
+            markdown: "并发保留".into(),
+            digestion: DigestionState::AiDraft,
+            source_anchor: None,
+            step_badge: Some(1),
+            revealed: true,
+            manual_height: false,
+            locked_preview: false,
+            ref_doc_id: None,
+        });
+        rust_live.sessions[0].view_state = Some(json!({
+            "teachingBranchLinks": {
+                "a-1": [
+                    {"sessionId": "br-1", "title": "支线1", "task": "任务1"},
+                    {"sessionId": "br-2", "title": "支线2", "task": "任务2"},
+                    {"sessionId": "br-3", "title": "支线3", "task": "任务3"}
+                ]
+            }
+        }));
+        rust_live.sessions.push(StudySession {
+            id: "br-3".into(),
+            title: "支线3".into(),
+            teaching_mode: TeachingMode::GeneralChat,
+            active_stage: StageKind::None,
+            messages: vec![],
+            stage_data: None,
+            view_state: Some(json!({
+                "branchKind": "teaching-task",
+                "branchParentSessionId": "main",
+                "branchProduction": "queued"
+            })),
+            updated_at: newer,
+        });
+        *rt.document.write().await = rust_live;
+
+        // Equal-revision frontend save from `br-2` must NOT clobber `br-1`, `br-3`, or `teachingBranchLinks`.
+        rt.set_document(stale_sibling_save).await.unwrap();
+        let after = rt.get_document().await;
+        assert_eq!(after.sessions.len(), 4);
+        assert_eq!(after.sessions[1].active_stage, StageKind::Canvas);
+        assert!(after.sessions[1]
+            .stage_data
+            .as_ref()
+            .unwrap()
+            .cards
+            .iter()
+            .any(|c| c.id == "br1-card"));
+        assert_eq!(after.sessions[2].title, "支线2（刚启动）");
+        assert!(after.sessions.iter().any(|s| s.id == "br-3"));
+        let links = after.sessions[0].view_state.as_ref().unwrap()["teachingBranchLinks"]["a-1"]
+            .as_array()
+            .unwrap();
+        assert_eq!(links.len(), 3);
+
+        // Intentionally deleting the parent mainline still deletes it and its branches cleanly.
+        let mut deleted_main = after.clone();
+        deleted_main.revision += 1;
+        deleted_main.active_session_id = None;
+        deleted_main.sessions.clear();
+        rt.set_document(deleted_main).await.unwrap();
+        assert!(rt.get_document().await.sessions.is_empty());
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }

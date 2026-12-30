@@ -363,6 +363,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   launchStageForSession: (stage: StageKind, reason?: string) => void;
   selectNotebook: (id: string) => Promise<void>;
   createNewNotebook: (title: string) => Promise<void>;
+  renameNotebook: (notebookId: string, newTitle: string) => Promise<void>;
   deleteNotebook: (notebookId: string) => Promise<void>;
   /** True when the edit was accepted in memory. Persistence is queued separately. */
   mutateDocument: (
@@ -444,6 +445,10 @@ deleteStep: (stepIndex: number) => boolean;
   sendStepFollowup: (prompt: string, attachments?: ComposerAttachment[]) => Promise<void>;
   /** Open a mainline-delegated teaching branch via the entry button after its source message. */
   enterTeachingBranch: (sessionId: string) => Promise<void>;
+  /** Start a queued teaching branch directly in the background without leaving the current view. */
+  startTeachingBranchInBackground: (sessionId: string) => void;
+  /** Start all queued teaching branches of a mainline concurrently in the background. */
+  startAllQueuedTeachingBranches: (mainlineSessionId: string) => void;
   /** Reset one branch (teaching task or Step fork) without touching its mainline or siblings. */
   resetBranch: (sessionId: string) => Promise<boolean>;
   sendPrompt: (

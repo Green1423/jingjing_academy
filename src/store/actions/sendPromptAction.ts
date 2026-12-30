@@ -30,6 +30,7 @@ import {
 import {
   mergeOverviewFromTurn,
   snapshotOverviewMergeBase,
+  syncNotebookTitleInList,
 } from '@/utils/overviewMerge';
 import { isStepBranchSession } from '@/utils/sessionBranches';
 import { isGraphStepStage } from '@/utils/stepFlow';
@@ -353,15 +354,16 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       set({ doc: patchSessionViewState(st.doc, originSessionId, patch) });
     };
 
+    const idSuffix = Math.random().toString(36).slice(2, 6);
     const userItem: ChatDrawerItem = {
-      id: `u-${Date.now()}`,
+      id: `u-${Date.now()}-${idSuffix}`,
       role: 'user',
       text: resolved.displayText || trimmed,
       branchLabel: branchStep ? `Step ${branchStep}.1` : undefined,
       attachments: resolved.previews.length > 0 ? resolved.previews : undefined,
       createdAt: new Date().toISOString(),
     };
-    const assistantId = retryState ? retryState.assistantId : `a-${Date.now() + 1}`;
+    const assistantId = retryState ? retryState.assistantId : `a-${Date.now() + 1}-${idSuffix}`;
     const recovery: SendPromptRetryState = {
       attemptId: newAttemptId(),
       notebookId: originNotebookId, sessionId: originSessionId, assistantId,
@@ -918,7 +920,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 if (!turnStartCardIds.has(card.id)) turnAiCardIds.add(card.id);
               }
               set((s) => {
-                if (s.doc.id !== originNotebookId) return {};
+                if (s.doc.id !== originNotebookId) {
+                  const synced = syncNotebookTitleInList(s.notebooks, originNotebookId, eff.document.title);
+                  return synced && synced !== s.notebooks ? { notebooks: synced } : {};
+                }
                 const overview = mergeTurnOverviewFields(s.doc, eff.document);
                 const updatedTitle = overview.title || s.doc.title;
                 const originSessionNow = (s.doc.sessions ?? []).find(

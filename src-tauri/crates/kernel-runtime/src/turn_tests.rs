@@ -948,3 +948,152 @@
         }
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[tokio::test]
+    async fn background_mainline_delegation_persists_branches_and_links_without_frontend_listener() {
+        use kernel_auth::{CredentialManager, CustomProviderConfig};
+        use kernel_llm::LlmRegistry;
+        use kernel_skills::SkillRegistry;
+        use kernel_vault::{StageKind, StudySession, TeachingMode, VaultStore};
+        use serde_json::json;
+
+        let dir = std::env::temp_dir().join(format!("jj_bg_delegate_{}", Uuid::new_v4()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Round 0: delegate two branches in parallel tool calls.
+            let (mut s0, _) = listener.accept().await.unwrap();
+            let _ = read_turn_request(&mut s0).await;
+            let data0 = json!({"choices":[{"index":0,"delta":{"tool_calls":[
+                {"index":0,"id":"c1","type":"function","function":{"name":"delegate_teaching_task","arguments":"{\"title\":\"第1章 什么是 GPT 语\",\"courseArrangement\":\"第1-2章系统学习\",\"task\":\"讲解核心定义与四维层面\"}"}},
+                {"index":1,"id":"c2","type":"function","function":{"name":"delegate_teaching_task","arguments":"{\"title\":\"第2章 五类基本句式\",\"courseArrangement\":\"第1-2章系统学习\",\"task\":\"梳理五类句式与仿写训练\"}"}}
+            ]},"finish_reason":"tool_calls"}]});
+            s0.write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {data0}\n\ndata: [DONE]\n\n").as_bytes(),
+            )
+            .await
+            .unwrap();
+
+            // Round 1: final mainline summary.
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let _ = read_turn_request(&mut s1).await;
+            let data1 = json!({"choices":[{"index":0,"delta":{"content":"已分成两条支线安排学习。"},"finish_reason":"stop"}]});
+            s1.write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {data1}\n\ndata: [DONE]\n\n").as_bytes(),
+            )
+            .await
+            .unwrap();
+        });
+
+        let vault = Arc::new(VaultStore::new(dir.join("vault")).unwrap());
+        let mut doc_a = vault.create_notebook("GPT 语入门").unwrap();
+        doc_a.sessions.push(StudySession {
+            id: "main-a".into(),
+            title: "第一阶段主线".into(),
+            teaching_mode: TeachingMode::GeneralChat,
+            active_stage: StageKind::None,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        doc_a.active_session_id = Some("main-a".into());
+        vault.save_notebook(&doc_a).unwrap();
+
+        let doc_b = vault.create_notebook("另一本前台笔记本").unwrap();
+        let auth = Arc::new(CredentialManager::new(dir.clone()));
+        auth.upsert_custom_provider(
+            CustomProviderConfig {
+                id: "custom-bg-delegate".into(),
+                name: "Mock".into(),
+                protocol: "open-ai-completions".into(),
+                base_url: format!("http://{addr}/v1"),
+                models: vec!["mock".into()],
+                api_key_configured: false,
+            },
+            Some("test-key".into()),
+        )
+        .await
+        .unwrap();
+        let runtime = Arc::new(AcademyRuntime::new(
+            dir.clone(),
+            auth.clone(),
+            Arc::new(LlmRegistry::new(auth)),
+            vault,
+            Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))),
+            doc_b.clone(),
+        ));
+        {
+            let mut cfg = runtime.config.write().await;
+            cfg.provider = "custom-bg-delegate".into();
+            cfg.model = "mock".into();
+        }
+
+        // Active runtime is viewing Notebook B while Notebook A's mainline delegates in background!
+        let (tx, mut rx) = mpsc::channel(32);
+        let asst_id = "a-bg-main-1".to_string();
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            runtime
+                .run_turn(
+                    "安排第1-2章学习".into(),
+                    false,
+                    false,
+                    None,
+                    Some(doc_a.id.clone()),
+                    Some("main-a".into()),
+                    Some(asst_id.clone()),
+                    None,
+                    None,
+                    tx,
+                )
+                .await;
+            server.await.unwrap();
+        })
+        .await
+        .unwrap();
+
+        let mut emitted_ids = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let RuntimeEvent::UiEffect {
+                effect: StudyUiEffect::TeachingBranchCreated { session_id, .. },
+            } = ev
+            {
+                emitted_ids.push(session_id);
+            }
+        }
+        assert_eq!(emitted_ids.len(), 2);
+
+        // Foreground Notebook B must stay untouched.
+        assert_eq!(runtime.get_document().await.id, doc_b.id);
+        assert!(runtime.get_document().await.sessions.is_empty());
+
+        // Reloading Notebook A from disk must contain BOTH materialized branch sessions
+        // AND the parent session's `teachingBranchLinks[asst_id]` entries!
+        let reloaded = runtime.vault.load_notebook(&doc_a.id).unwrap();
+        assert_eq!(reloaded.sessions.len(), 3);
+        let parent = reloaded.sessions.iter().find(|s| s.id == "main-a").unwrap();
+        let links = parent
+            .view_state
+            .as_ref()
+            .and_then(|v| v.get("teachingBranchLinks"))
+            .and_then(|v| v.get(&asst_id))
+            .and_then(|v| v.as_array())
+            .expect("persisted teachingBranchLinks on mainline");
+        assert_eq!(links.len(), 2);
+        for (idx, expected_id) in emitted_ids.iter().enumerate() {
+            assert_eq!(links[idx]["sessionId"].as_str(), Some(expected_id.as_str()));
+            let branch = reloaded
+                .sessions
+                .iter()
+                .find(|s| s.id == *expected_id)
+                .expect("persisted child teaching branch session");
+            let view = branch.view_state.as_ref().unwrap();
+            assert_eq!(view["branchKind"], "teaching-task");
+            assert_eq!(view["branchParentSessionId"], "main-a");
+            assert_eq!(view["branchParentMessageId"], asst_id);
+            assert_eq!(view["branchProduction"], "queued");
+            assert!(view["branchInitialPrompt"].as_str().unwrap().contains("第1-2章系统学习"));
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }

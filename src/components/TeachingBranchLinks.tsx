@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Check, CircleAlert, GitBranch, Loader2 } from 'lucide-react';
+import { ArrowRight, Check, CircleAlert, GitBranch, Loader2, Play } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
 import { effectiveTeachingBranchProduction, isBranchProducing } from '@/utils/sessionBranches';
@@ -16,6 +16,9 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
   const runningTurns = useAcademyStore((state) => state.runningTurns);
   const prefillTurnKey = useAcademyStore((state) => state.prefillChat?.job.turnKey);
   const enterTeachingBranch = useAcademyStore((state) => state.enterTeachingBranch);
+  const startTeachingBranchInBackground = useAcademyStore(
+    (state) => state.startTeachingBranchInBackground,
+  );
   if (!links || links.length === 0) return null;
 
   return (
@@ -91,18 +94,34 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
                 <InlineMath text={link.task} />
               </p>
             </div>
-            <button
-              type="button"
-              data-testid="teaching-branch-enter"
-              data-branch-session-id={link.sessionId}
-              disabled={!branch}
-              onClick={() => void enterTeachingBranch(link.sessionId)}
-              aria-label={`进入此分支：${link.title}`}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--md-sys-color-primary-container)] px-3 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-primary-container)] transition-colors hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <span>进入此分支</span>
-              <ArrowRight className="h-3 w-3" aria-hidden="true" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {production === 'queued' && branch && (
+                <button
+                  type="button"
+                  data-testid="teaching-branch-start-bg"
+                  data-branch-session-id={link.sessionId}
+                  onClick={() => startTeachingBranchInBackground(link.sessionId)}
+                  aria-label={`后台制作：${link.title}`}
+                  title="在后台并行启动该支线制作（无需跳转离开主线）"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--md-sys-color-secondary-container)] px-2.5 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-secondary-container)] transition-colors hover:opacity-90"
+                >
+                  <Play className="h-3 w-3" aria-hidden="true" />
+                  <span>后台制作</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="teaching-branch-enter"
+                data-branch-session-id={link.sessionId}
+                disabled={!branch}
+                onClick={() => void enterTeachingBranch(link.sessionId)}
+                aria-label={`进入此分支：${link.title}`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--md-sys-color-primary-container)] px-3 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-primary-container)] transition-colors hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <span>进入此分支</span>
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         );
       })}

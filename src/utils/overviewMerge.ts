@@ -121,3 +121,24 @@ export function mergeOverviewFromTurn(
     nextBase,
   };
 }
+
+/**
+ * Keep a notebook's title in the sidebar `notebooks` list aligned with `doc.title`
+ * (or an incoming turn snapshot), returning the same array reference when unchanged.
+ */
+export function syncNotebookTitleInList<T extends { id: string; title: string }>(
+  notebooks: readonly T[] | undefined,
+  notebookId: string,
+  title: string | null | undefined,
+): T[] | undefined {
+  if (!notebooks) return undefined;
+  const clean = title?.trim();
+  if (!clean) return notebooks as T[];
+  let changed = false;
+  const next = notebooks.map((nb) => {
+    if (nb.id !== notebookId || nb.title === clean) return nb;
+    changed = true;
+    return { ...nb, title: clean };
+  });
+  return changed ? next : (notebooks as T[]);
+}

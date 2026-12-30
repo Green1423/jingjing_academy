@@ -89,7 +89,7 @@ pub(super) async fn delegate_teaching_task(
     let initial_prompt = compose_initial_prompt(&course_arrangement, &task);
     Ok(DispatchOutput::step(
         format!(
-            "已登记待制作支线「{title}」（ID: {session_id}）。用户点击进入后才开始制作。请简要说明分工，不要在主线代做或声称已交付。"
+            "已登记待制作支线「{title}」（ID: {session_id}），支持点击进入或后台并行制作。请简要说明分工，不要在主线代做或声称已交付。"
         ),
         Some(StudyUiEffect::TeachingBranchCreated {
             session_id,

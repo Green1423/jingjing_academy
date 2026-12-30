@@ -14,6 +14,7 @@ import type {
   ContextMenuState,
   MindmapNodeTarget,
   MovingMindmapNodeState,
+  NotebookTarget,
   RenamingSessionState,
   SessionFileTarget,
   SessionTarget,
@@ -32,6 +33,7 @@ export function useAppContextMenuController() {
       docId: s.doc.id,
       sessionId: s.activeSessionId,
       renameSession: s.renameSession,
+      renameNotebook: s.renameNotebook,
       activeStage: (s.viewMode === 'session'
         ? (s.doc.sessions ?? []).find((session) => session.id === s.activeSessionId)?.activeStage
         : undefined) ?? 'none',
@@ -107,6 +109,7 @@ export function useAppContextMenuController() {
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [renamingSession, setRenamingSession] = useState<RenamingSessionState | null>(null);
+  const [renamingNotebook, setRenamingNotebook] = useState<RenamingSessionState | null>(null);
   const [movingMindmapNode, setMovingMindmapNode] = useState<MovingMindmapNodeState | null>(null);
   const [textQuestion, setTextQuestion] = useState('');
   const [sendingAsk, setSendingAsk] = useState<typeof pendingTextAsk>(null);
@@ -122,6 +125,7 @@ export function useAppContextMenuController() {
   useLayoutEffect(() => {
     setMenu(null);
     setRenamingSession(null);
+    setRenamingNotebook(null);
     setMovingMindmapNode(null);
   }, [store.docId, store.sessionId, viewMode, activeStage]);
 
@@ -431,8 +435,20 @@ export function useAppContextMenuController() {
   };
 
   const startRenamingSession = (target: SessionTarget) => {
+    setRenamingNotebook(null);
     setRenamingSession({
       id: target.sessionId,
+      draft: target.title,
+      x: Math.max(12, Math.min(menu?.x ?? 100, window.innerWidth - 300)),
+      y: Math.max(56, Math.min(menu?.y ?? 100, window.innerHeight - 160)),
+    });
+    closeMenu();
+  };
+
+  const startRenamingNotebook = (target: NotebookTarget) => {
+    setRenamingSession(null);
+    setRenamingNotebook({
+      id: target.notebookId,
       draft: target.title,
       x: Math.max(12, Math.min(menu?.x ?? 100, window.innerWidth - 300)),
       y: Math.max(56, Math.min(menu?.y ?? 100, window.innerHeight - 160)),
@@ -505,6 +521,8 @@ export function useAppContextMenuController() {
     setConfirmDeleteId,
     renamingSession,
     setRenamingSession,
+    renamingNotebook,
+    setRenamingNotebook,
     movingMindmapNode,
     setMovingMindmapNode,
     textQuestion,
@@ -521,6 +539,7 @@ export function useAppContextMenuController() {
     handleSubmitTextAsk,
     askTutor,
     startRenamingSession,
+    startRenamingNotebook,
     addBlankSlideAfter,
     duplicateSlideAt,
     deleteSlideAt,

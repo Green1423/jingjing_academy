@@ -45,6 +45,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
     switchMathMode,
     startLessonNow,
     startRenamingSession,
+    startRenamingNotebook,
     addBlankSlideAfter,
     openSessionFile,
     deleteSessionFileFromMenu,
@@ -168,6 +169,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           confirmDeleteId={controller.confirmDeleteId}
           onClose={closeMenu}
           selectNotebook={store.selectNotebook}
+          startRenamingNotebook={startRenamingNotebook}
           deleteNotebook={store.deleteNotebook}
           exportNotebook={store.exportNotebook}
           setConfirmDeleteId={controller.setConfirmDeleteId}

@@ -3,6 +3,7 @@ import { BookMarked, FolderOpen, LayoutGrid, Plus, Trash2, Upload } from 'lucide
 import { InlineMath } from '@/components/MathMarkdown';
 
 interface HubHeaderProps {
+  notebookId: string;
   title: string;
   sourceCount: number;
   importing: boolean;
@@ -18,6 +19,7 @@ interface HubHeaderProps {
 
 /** Notebook title area and the Hub-level create/upload/delete actions. */
 export function HubHeader({
+  notebookId,
   title,
   sourceCount,
   importing,
@@ -40,7 +42,10 @@ export function HubHeader({
           <div className="absolute left-0 inset-y-0 w-1.5 bg-[var(--md-sys-color-scrim)]/25" />
           <BookMarked className="w-5 h-5 text-[var(--md-sys-color-on-dark)]/95" />
         </div>
-        <h1 className="text-2xl md:text-3xl font-semibold tracking-tight leading-tight whitespace-normal break-words">
+        <h1
+          data-ctx-notebook-id={notebookId}
+          className="text-2xl md:text-3xl font-semibold tracking-tight leading-tight whitespace-normal break-words"
+        >
           <InlineMath text={title} />
         </h1>
       </div>

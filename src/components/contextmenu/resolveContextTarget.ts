@@ -264,10 +264,11 @@ export function resolveContextTarget({
     };
   } else if (notebookId) {
     const nb = notebooks.find((n) => n.id === notebookId);
+    const title = notebookId === doc.id && doc.title.trim() ? doc.title : (nb?.title || '笔记本');
     resolved = {
       kind: 'notebook',
       notebookId,
-      title: nb?.title || '笔记本',
+      title,
     };
   } else if (msgId) {
     resolved = { kind: 'chat-message', msgId, text: msgText };

@@ -1,9 +1,13 @@
 //! Document and notebook view lifecycle (`set_document`, switching, deletion, cancellation).
 
 use super::*;
-use crate::sessions::{migrate_legacy_step_histories, repair_duplicate_mindmap_ids};
+use crate::sessions::{
+    apply_stage_data, merge_teaching_branch_links, migrate_legacy_step_histories,
+    repair_duplicate_mindmap_ids,
+};
 use kernel_prompt::CommittedSectionsState;
 use kernel_vault::{CanvasDocument, NotebookMeta, SessionMessage, VaultError};
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
 fn reconcile_reply(
@@ -74,6 +78,87 @@ fn reconcile_turns(incoming: &mut CanvasDocument, live: &CanvasDocument, stale: 
     Ok(latest.filter(|_| changed))
 }
 
+fn has_new_turn_recovery_pair(incoming: &[SessionMessage], live: &[SessionMessage]) -> bool {
+    let Some(last) = incoming.iter().rev().find(|row| row.role != "tool") else {
+        return false;
+    };
+    last.role == "assistant"
+        && last.turn_recovery.is_some()
+        && !live.iter().any(|row| row.id == last.id)
+}
+
+/// Protect concurrent background turns (e.g. parallel teaching branches or a
+/// background mainline delegating branches) from being clobbered when a sibling
+/// frontend save arrives with an equal revision and an older session snapshot.
+fn preserve_newer_background_sessions(
+    incoming: &mut CanvasDocument,
+    live: &CanvasDocument,
+    running_session_ids: &HashSet<String>,
+) {
+    let incoming_ids: HashSet<String> = incoming.sessions.iter().map(|s| s.id.clone()).collect();
+    // Preserve newly delegated teaching-task branches materialized by Rust while
+    // their parent mainline session still exists in the incoming document.
+    for live_sess in &live.sessions {
+        if incoming_ids.contains(&live_sess.id) {
+            continue;
+        }
+        let is_teaching_branch = live_sess
+            .view_state
+            .as_ref()
+            .and_then(|v| v.get("branchKind"))
+            .and_then(serde_json::Value::as_str)
+            == Some("teaching-task");
+        let parent_still_exists = live_sess
+            .view_state
+            .as_ref()
+            .and_then(|v| v.get("branchParentSessionId"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|parent_id| incoming_ids.contains(parent_id));
+        if is_teaching_branch && parent_still_exists {
+            incoming.sessions.push(live_sess.clone());
+        }
+    }
+
+    let mut active_stage_to_restore = None;
+    for inc_sess in &mut incoming.sessions {
+        let Some(live_sess) = live.sessions.iter().find(|s| s.id == inc_sess.id) else {
+            continue;
+        };
+        // Never lose delegated `teachingBranchLinks` already persisted by Rust.
+        merge_teaching_branch_links(inc_sess, live_sess);
+
+        let is_incoming_active =
+            incoming.active_session_id.as_deref() == Some(inc_sess.id.as_str());
+        let was_live_active = live.active_session_id.as_deref() == Some(inc_sess.id.as_str());
+        let is_running = running_session_ids.contains(&inc_sess.id);
+        let live_is_newer = live_sess.updated_at > inc_sess.updated_at;
+        // Only protect genuine background sessions (already inactive on both sides)
+        // or sessions actively running a real turn in Rust; leaving an idle active
+        // session (e.g. session -> Hub during speculative prefetch) must keep its
+        // freshly flushed `stage_data` for `reconcile_chat` and prefetch resume.
+        let protect_session = is_running || (!is_incoming_active && !was_live_active);
+        if live_is_newer
+            && protect_session
+            && !has_new_turn_recovery_pair(&inc_sess.messages, &live_sess.messages)
+        {
+            let mut preserved = live_sess.clone();
+            if preserved.stage_data.is_none() && inc_sess.stage_data.is_some() {
+                preserved.stage_data = inc_sess.stage_data.clone();
+            }
+            merge_teaching_branch_links(&mut preserved, inc_sess);
+            if is_incoming_active {
+                if let Some(stage) = preserved.stage_data.clone() {
+                    active_stage_to_restore = Some(stage);
+                }
+            }
+            *inc_sess = preserved;
+        }
+    }
+    if let Some(stage) = active_stage_to_restore {
+        apply_stage_data(incoming, &stage);
+    }
+}
+
 impl AcademyRuntime {
     /// Callers hold save_gate from snapshot selection through disk completion.
     pub(crate) async fn persist_vault_snapshot(
@@ -127,6 +212,15 @@ impl AcademyRuntime {
         let stale = live.id == doc.id && doc.revision < live_rev;
         let latest = if doc.id == live.id { reconcile_turns(&mut doc, &live, stale)? } else { None };
         if !stale && live.id == doc.id {
+            let prefix = format!("session:{}:", doc.id);
+            let running_session_ids: HashSet<String> = self
+                .turn_cancels
+                .read()
+                .await
+                .keys()
+                .filter_map(|key| key.strip_prefix(&prefix).map(String::from))
+                .collect();
+            preserve_newer_background_sessions(&mut doc, &live, &running_session_ids);
             crate::prefetch::chat::reconcile_chat(&mut doc, &live);
             if let Some(job) = self.prefetch_inflight.read().await.as_ref() {
                 if let Some(chat) = job.progress(0) {
@@ -279,6 +373,47 @@ impl AcademyRuntime {
                 .unwrap_or_else(VaultStore::empty_placeholder_document);
         }
         Ok((remaining, next))
+    }
+
+    /// Atomically renames either the active notebook or an inactive notebook on disk,
+    /// keeping `canvas.json` and `notebooks.json` in sync under `save_gate`.
+    pub async fn rename_notebook(
+        &self,
+        id: &str,
+        title: &str,
+    ) -> Result<(Vec<NotebookMeta>, CanvasDocument), String> {
+        let clean = title.trim();
+        if clean.is_empty() {
+            return Err("笔记本名称不能为空".into());
+        }
+        let _serial = self.save_gate.lock().await;
+        let current = {
+            let live = self.document.read().await;
+            (live.id == id).then(|| live.clone())
+        };
+        let is_active = current.is_some();
+        let mut next = match current {
+            Some(doc) => doc,
+            None => self.load_origin_snapshot(id).await?,
+        };
+        if next.title != clean {
+            next.title = clean.to_string();
+            next.revision += 1;
+        }
+        let saved = self.persist_vault_snapshot(next).await?;
+        if is_active {
+            let mut live = self.document.write().await;
+            if live.revision != saved.revision {
+                self.invalidate_prefetch_with_reason("revision-changed").await;
+            }
+            *live = saved.clone();
+        }
+        let vault = self.vault.clone();
+        let notebooks = tokio::task::spawn_blocking(move || vault.list_notebooks())
+            .await
+            .map_err(|e| format!("读取笔记本列表失败：{e}"))?
+            .map_err(|e| format!("读取笔记本列表失败：{e}"))?;
+        Ok((notebooks, saved))
     }
 
     pub async fn invalidate_prefetch(&self) {

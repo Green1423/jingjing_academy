@@ -8,6 +8,7 @@ import { reconcileStepEditView } from '@/utils/stepEdit';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { syncUserPictureEditToSteps } from '@/utils/stepContentSync';
 import { isTerminalApprovalError } from '@/utils/approvalExpiry';
+import { syncNotebookTitleInList } from '@/utils/overviewMerge';
 import {
   MAINLINE_THREE_TIER_LOCK_MESSAGE,
   mainlineFilePayloadChanged,
@@ -54,7 +55,12 @@ function moveDocumentHistory({ set, get }: StoreActionContext, direction: 'undo'
   const doc = activeSessionId && state.viewMode === 'session'
     ? withSessionViewState(synced, activeSessionId, captureSessionViewState({ ...state, ...changes }))
     : synced;
+  const nextNotebooks =
+    doc.title !== current.title
+      ? syncNotebookTitleInList(state.notebooks, doc.id, doc.title)
+      : undefined;
   set({
+    ...(nextNotebooks ? { notebooks: nextNotebooks } : {}),
     doc,
     ...changes,
     docUndoStack: undo ? stack.slice(0, -1) : pushHistory(docUndoStack, current),
@@ -118,10 +124,21 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
       ? withSessionViewState(synced, state.activeSessionId, captureSessionViewState({ ...state, ...changes }))
       : synced;
     const bumped: CanvasDocument = { ...saved, revision: prev.revision + 1 };
+    const nextNotebooks =
+      bumped.title !== prev.title
+        ? syncNotebookTitleInList(state.notebooks, bumped.id, bumped.title)
+        : undefined;
     if (options?.preserveHistory) {
       set({ doc: bumped });
+      if (nextNotebooks) set({ notebooks: nextNotebooks });
     } else {
-      set({ doc: bumped, ...changes, docUndoStack: pushHistory(get().docUndoStack, prev), docRedoStack: [] });
+      set({
+        ...(nextNotebooks ? { notebooks: nextNotebooks } : {}),
+        doc: bumped,
+        ...changes,
+        docUndoStack: pushHistory(get().docUndoStack, prev),
+        docRedoStack: [],
+      });
     }
     void api.saveDocument(bumped);
     return true;

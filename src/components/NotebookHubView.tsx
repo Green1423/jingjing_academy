@@ -239,6 +239,7 @@ export const NotebookHubView: React.FC = () => {
           <div className="min-w-0 space-y-6">
           {/* Notebook Header (matches screenshot) */}
           <HubHeader
+            notebookId={docId}
             title={docTitle}
             sourceCount={sources.length}
             importing={hubImport.importing}

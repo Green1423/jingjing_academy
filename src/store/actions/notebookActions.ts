@@ -14,6 +14,7 @@ import { forgetLastNotebookId, rememberLastNotebookId } from '../storeSettings';
 import { hasClassroomPrefill } from '../prefillChat';
 import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
 import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
+import { syncNotebookTitleInList } from '@/utils/overviewMerge';
 import type { AcademyStore } from '../types';
 import type { AcademyStoreState, StoreActionContext } from '../actionContext';
 
@@ -161,6 +162,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   | 'deleteNotebookSource'
   | 'selectNotebook'
   | 'createNewNotebook'
+  | 'renameNotebook'
   | 'deleteNotebook'
 > => ({
   openNotebookHub: () => {
@@ -438,10 +440,11 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
         const loaded = normalizeDoc(rawLoaded);
         if (hasEarlyFinalTeachingBranchSteps(rawLoaded)) void api.saveDocument(loaded);
         rememberLastNotebookId(loaded.id);
-        set({
+        set((s) => ({
           ...resetTransientNotebookState('hub'),
+          notebooks: syncNotebookTitleInList(s.notebooks, loaded.id, loaded.title) ?? s.notebooks,
           doc: { ...loaded, activeConciergeSessionId: null },
-        });
+        }));
       } else {
         set({
           viewMode: 'hub',
@@ -503,6 +506,46 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
         doc: fresh,
         activeTab: 'canvas',
       }));
+    }
+  },
+
+  renameNotebook: async (notebookId, newTitle) => {
+    const clean = newTitle.trim();
+    if (!clean) return;
+    const isActive = get().doc.id === notebookId;
+    const existing = get().notebooks.find((n) => n.id === notebookId);
+    const currentTitle = isActive ? get().doc.title : existing?.title;
+    if (currentTitle === clean) return;
+    try {
+      if (isActive) {
+        flushNoteDraft();
+        await api.flushDocumentSaves();
+      }
+      if (api.isTauriRuntime()) {
+        const res = await api.renameNotebook(notebookId, clean);
+        set((s) => ({
+          notebooks: res.notebooks,
+          ...(s.doc.id === notebookId && res.document
+            ? {
+                doc: {
+                  ...s.doc,
+                  title: res.document.title,
+                  revision: Math.max(s.doc.revision, res.document.revision),
+                },
+              }
+            : {}),
+        }));
+      } else {
+        set((s) => ({
+          notebooks: syncNotebookTitleInList(s.notebooks, notebookId, clean) ?? s.notebooks,
+          ...(s.doc.id === notebookId
+            ? { doc: { ...s.doc, title: clean, revision: s.doc.revision + 1 } }
+            : {}),
+        }));
+      }
+      get().showToast(`笔记本已重命名为「${clean}」`);
+    } catch (e) {
+      get().showToast(`重命名笔记本失败：${String(e)}`);
     }
   },
 
